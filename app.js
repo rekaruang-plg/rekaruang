@@ -104,23 +104,35 @@ function statusPill(s){return `<span class="pill ${s==='Selesai'?'done':s==='Pem
 function empty(msg){return `<div class="empty">${esc(msg)}</div>`}
 
 function renderAll(){renderDashboard();renderProjects();renderFinance();renderDocuments();renderSettings();populateDocProjects();renderProfitDistributionOverview()}
+function financeTotals(projects,transactions,distributions){
+  let income=0,expense=0,distributed=0;
+  const by={Bahan:0,Jasa:0,Design:0},incomeByProject=new Map();
+  for(const t of transactions){
+    const amount=Number(t.amount||0);
+    if(t.type==='income'){income+=amount;incomeByProject.set(t.project_id,(incomeByProject.get(t.project_id)||0)+amount)}
+    else if(t.type==='expense'){expense+=amount;by[t.expense_category]=(by[t.expense_category]||0)+amount}
+  }
+  for(const d of distributions)distributed+=Number(d.amount||0);
+  const totalValue=projects.reduce((sum,p)=>sum+Number(p.project_value||0),0);
+  const receivable=projects.reduce((sum,p)=>sum+Math.max(0,Number(p.project_value||0)-(incomeByProject.get(p.id)||0)),0);
+  return {totalValue,income,expense,distributed,receivable,cash:income-expense-distributed,by};
+}
 function renderDashboard(){
-  const totalValue=state.projects.reduce((a,p)=>a+Number(p.project_value||0),0);
-  const income=state.transactions.filter(x=>x.type==='income').reduce((a,b)=>a+Number(b.amount),0);
-  const exp=state.transactions.filter(x=>x.type==='expense').reduce((a,b)=>a+Number(b.amount),0);
-  const active=state.projects.filter(x=>!['Selesai','Hold'].includes(x.status)).length;
-  const receivable=Math.max(0,totalValue-income);
-  $('#metricCards').innerHTML=metric('Nilai Semua Proyek',money(totalValue),'Nilai kontrak / deal')+metric('Pemasukan',money(income),'Kas masuk tercatat')+metric('Pengeluaran',money(exp),'Bahan + jasa + design')+metric('Sisa Tagihan',money(receivable),'Belum diterima')+metric('Proyek Aktif',active,'Belum selesai');
-  const recent=state.projects.filter(x=>x.status!=='Selesai').slice(0,6);
+  const f=financeTotals(state.projects,state.transactions,state.profitDistributions);
+  $('#metricCards').innerHTML=metric('Total Nilai Semua Proyek',money(f.totalValue),'Nilai kontrak / deal')+metric('Pemasukan Proyek',money(f.income),'Kas masuk tercatat')+metric('Pengeluaran Operasional',money(f.expense),'Bahan + jasa + design')+metric('Bagi Hasil',money(f.distributed),'Total pembagian laba tercatat')+metric('Sisa Tagihan',money(f.receivable),'Total tagihan yang belum diterima')+metric('Sisa Uang Saat Ini',money(f.cash),'Pemasukan − pengeluaran − bagi hasil',f.cash<0?'cash-negative':'cash-current');
+  const active=state.projects.filter(x=>!['Selesai','Hold'].includes(x.status));
+  $('#activeProjectsHeading').textContent='Proyek Aktif ('+active.length+')';
+  const recent=active.slice(0,6);
   $('#recentProjects').innerHTML=recent.length?recent.map(p=>`<div class="project-row"><div class="row-main"><strong>${esc(p.name)}</strong><span>${esc(p.client_name)} • ${esc(p.project_code||'')}</span></div><div>${statusPill(p.status)}<div style="margin-top:5px;text-align:right;font-weight:900">${money(p.project_value)}</div></div></div>`).join(''):empty('Belum ada proyek aktif.');
   const acts=[];
   state.progress.forEach(x=>acts.push({date:x.progress_date,title:`${projectById(x.project_id)?.name||'Proyek'} → ${x.stage}`,sub:x.notes||'Update progress'}));
   state.transactions.forEach(x=>acts.push({date:x.tx_date,title:`${x.type==='income'?'Pemasukan':'Pengeluaran'} ${money(x.amount)}`,sub:projectById(x.project_id)?.name||''}));
+  state.profitDistributions.forEach(x=>acts.push({date:x.paid_date,title:`Bagi Hasil ${money(x.amount)} — ${x.recipient_name}`,sub:projectById(x.project_id)?.name||''}));
   acts.sort((a,b)=>String(b.date).localeCompare(String(a.date)));
   $('#recentActivity').innerHTML=acts.length?acts.slice(0,8).map(a=>`<div class="activity-row"><div class="row-main"><strong>${esc(a.title)}</strong><span>${esc(a.sub)}</span></div><span class="muted">${dateID(a.date)}</span></div>`).join(''):empty('Belum ada aktivitas.');
   $('#pipelineBoard').innerHTML=STAGES.map(s=>`<div class="pipeline-col"><strong>${esc(s)}</strong><b>${state.projects.filter(p=>p.status===s).length}</b><span class="muted">proyek</span></div>`).join('');
 }
-function metric(label,value,sub){return `<div class="metric-card"><span>${esc(label)}</span><strong>${value}</strong><small>${esc(sub)}</small></div>`}
+function metric(label,value,sub,style=""){return `<div class="metric-card ${style}"><span>${esc(label)}</span><strong>${value}</strong><small>${esc(sub)}</small></div>`}
 
 function renderProjects(){
   const q=$('#projectSearch').value.trim().toLowerCase(),filter=$('#projectStatusFilter').value;
@@ -130,9 +142,8 @@ function renderProjects(){
 $('#projectSearch').oninput=renderProjects;$('#projectStatusFilter').onchange=renderProjects;
 
 function renderFinance(){
-  const income=state.transactions.filter(x=>x.type==='income').reduce((a,b)=>a+Number(b.amount),0), expenses=state.transactions.filter(x=>x.type==='expense');
-  const exp=expenses.reduce((a,b)=>a+Number(b.amount),0);const by={Bahan:0,Jasa:0,Design:0};expenses.forEach(x=>by[x.expense_category]=(by[x.expense_category]||0)+Number(x.amount));
-  $('#financeSummary').innerHTML=metric('Pemasukan',money(income),'Semua proyek')+metric('Pengeluaran',money(exp),'Semua proyek')+metric('Bahan',money(by.Bahan),'Pengeluaran bahan')+metric('Jasa',money(by.Jasa),'Tukang / pemasangan')+metric('Design',money(by.Design),'Biaya design')+metric('Bagi Hasil',money(state.profitDistributions.reduce((s,x)=>s+Number(x.amount||0),0)),'Laba yang telah dibagikan')+metric('Kas Setelah Bagi Hasil',money(income-exp-state.profitDistributions.reduce((s,x)=>s+Number(x.amount||0),0)),'Pemasukan dikurangi biaya dan distribusi laba');
+  const f=financeTotals(state.projects,state.transactions,state.profitDistributions);
+  $('#financeSummary').innerHTML=metric('Pemasukan',money(f.income),'Semua proyek')+metric('Pengeluaran',money(f.expense),'Semua proyek')+metric('Bahan',money(f.by.Bahan),'Pengeluaran bahan')+metric('Jasa',money(f.by.Jasa),'Tukang / pemasangan')+metric('Design',money(f.by.Design),'Biaya design')+metric('Bagi Hasil',money(f.distributed),'Laba yang telah dibagikan')+metric('Kas Setelah Bagi Hasil',money(f.cash),'Pemasukan dikurangi biaya dan distribusi laba',f.cash<0?'cash-negative':'cash-current');
   const ledger=[...state.transactions,...state.profitDistributions.map(x=>({...x,type:'distribution',tx_date:x.paid_date,description:x.recipient_name+(x.notes?' — '+x.notes:'')}))].sort((a,b)=>String(b.tx_date).localeCompare(String(a.tx_date)));
   $('#allTransactionsBody').innerHTML=ledger.length?ledger.map(x=>`<tr><td>${dateID(x.tx_date)}</td><td>${esc(projectById(x.project_id)?.name||'-')}</td><td>${x.type==='income'?'Pemasukan':x.type==='distribution'?'Distribusi Laba':'Pengeluaran'}</td><td>${esc(x.type==='distribution'?'Bagi Hasil':x.type==='income'?(x.income_category||'-'):(x.expense_category||'-'))}</td><td>${esc(x.description)}</td><td class="${x.type==='income'?'money-in':'money-out'}">${x.type==='income'?'+':'-'} ${money(x.amount)}</td><td>${transactionActions(x)}</td></tr>`).join(''):`<tr><td colspan="7">Belum ada transaksi.</td></tr>`;
 }
