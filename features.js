@@ -190,6 +190,80 @@ async function deleteWorkItem(workId){
   }catch(err){alert('Gagal menghapus: '+err.message)}
 }
 
+// Review legacy split dates without altering amounts or silently moving actual cash dates.
+function rrShareDateReview(items){
+  const rows=items.filter(x=>['fransen','malian'].includes(String(x.recipient_name||'').trim().toLowerCase()));
+  const names=rows.map(x=>String(x.recipient_name||'').trim().toLowerCase());
+  if(!names.includes('fransen')||!names.includes('malian'))return null;
+  const validDate=d=>{
+    if(typeof d!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d))return false;
+    const dt=new Date(d+'T00:00:00Z');return Number.isFinite(dt.getTime())&&dt.toISOString().slice(0,10)===d;
+  };
+  const dates=[...new Set(rows.map(x=>x.paid_date).filter(validDate))].sort();
+  const invalid=rows.some(x=>!validDate(x.paid_date));
+  if(dates.length<2&&!invalid)return null;
+  const safe=items.length===2&&rows.length===2&&names[0]!==names[1]&&!invalid&&dates.length===2&&(!rows[0].batch_id||!rows[1].batch_id||rows[0].batch_id===rows[1].batch_id);
+  return {rows,dates,earliest:dates[0]||null,safe,invalid};
+}
+function rrNormalizeShareDates(items,at,by){
+  const review=rrShareDateReview(items);
+  if(!review?.safe)throw Error('Riwayat bukan satu pasangan pembagian yang dapat dikoreksi otomatis.');
+  return items.map(x=>x.paid_date===review.earliest?x:{...x,original_paid_date:x.original_paid_date??x.paid_date,paid_date:review.earliest,paid_date_corrected_at:at,paid_date_corrected_by:by});
+}
+const rrDateCorrectionsInFlight=new Set();
+// The owner requested normalization of legacy mismatched dates. Only an
+// unambiguous two-recipient pair qualifies; retain original dates for audit.
+function rrEligibleShareDateProjects(projects){
+  return projects.filter(p=>!p._rrInvalid&&rrShareDateReview(p._rrMeta?.profitDistributions||[])?.safe);
+}
+let rrBulkDateCorrectionRunning=false;
+async function rrNormalizeLegacyShareDates(projects){
+  const result={corrected:0,failed:0,skipped:0};
+  if(rrBulkDateCorrectionRunning||!session?.user?.id)return result;
+  rrBulkDateCorrectionRunning=true;
+  const actor=session.user.id;
+  try{
+    for(const p of rrEligibleShareDateProjects(projects)){
+      if(session?.user?.id!==actor)break;
+      if(rrDateCorrectionsInFlight.has(p.id)){result.skipped++;continue}
+      rrDateCorrectionsInFlight.add(p.id);
+      try{
+        const {row,meta}=await rrGetProject(p.id);
+        if(!rrShareDateReview(meta.profitDistributions)?.safe){result.skipped++;continue}
+        await rrWriteProject(p.id,async current=>({meta:{...current,profitDistributions:rrNormalizeShareDates(current.profitDistributions,new Date().toISOString(),actor)}}),row.notes??null);
+        result.corrected++;
+      }catch(err){result.failed++;console.warn('Koreksi tanggal bagi hasil tertunda:',p.id,err.message)}
+      finally{rrDateCorrectionsInFlight.delete(p.id)}
+    }
+  }finally{rrBulkDateCorrectionRunning=false}
+  return result;
+}
+async function rrApplyLegacyShareDateCorrections(){
+  if(!rrEligibleShareDateProjects(state.projects).length)return;
+  const result=await rrNormalizeLegacyShareDates(state.projects);
+  if(result.corrected||result.skipped){
+    try{await loadData()}catch(err){console.warn('Gagal memuat ulang data koreksi:',err.message);toast('Koreksi tersimpan. Refresh halaman untuk melihat tanggal terbaru.');return}
+  }
+  if(result.corrected||result.failed)toast(result.corrected+' proyek: tanggal bagi hasil disamakan'+(result.failed?'; '+result.failed+' gagal, periksa Audit Tanggal.':''));
+}
+
+async function correctProfitShareDates(id){
+  if(rrDateCorrectionsInFlight.has(id))return;
+  rrDateCorrectionsInFlight.add(id);
+  try{
+    const {row,meta}=await rrGetProject(id);
+    const review=rrShareDateReview(meta.profitDistributions);
+    if(!review?.safe)throw Error('Tidak ada pasangan tanggal yang dapat dikoreksi otomatis. Muat ulang atau periksa riwayat proyek.');
+    const details=review.rows.map(x=>x.recipient_name+': '+dateID(x.paid_date)+' • '+money(x.amount)).join('\n');
+    if(!confirm('Koreksi tanggal bagi hasil '+row.name+'?\n\n'+details+'\n\nKedua tanggal menjadi '+dateID(review.earliest)+'. Nominal dan penerima tidak diubah. Koreksi akan memengaruhi laporan per periode dan saldo kas historis. Lanjutkan hanya jika perbedaan tanggal memang salah input.'))return;
+    await rrWriteProject(id,async(current)=>{
+      return {meta:{...current,profitDistributions:rrNormalizeShareDates(current.profitDistributions,new Date().toISOString(),session.user.id)}};
+    },row.notes??null);
+    try{await refresh();toast('Tanggal bagi hasil disamakan ke tanggal paling awal')}catch{alert('Koreksi tersimpan, tetapi pemuatan ulang gagal. Refresh halaman.')}
+  }catch(err){alert('Gagal koreksi tanggal: '+err.message)}
+  finally{rrDateCorrectionsInFlight.delete(id)}
+}
+
 function profitShareTotal(projectId){return state.profitDistributions.filter(x=>x.project_id===projectId).reduce((sum,x)=>sum+Number(x.amount||0),0)}
 
 function profitShareRemaining(projectId){
@@ -216,11 +290,13 @@ function fixedProfitSplit(profit){
 function renderProfitSharePane(id){
   const p=projectById(id),f=financials(id),list=state.profitDistributions.filter(x=>x.project_id===id);
   const closed=!!p.finance_closed_at,ready=p.status==='Selesai'&&f.receivable===0;
-  const rows=list.map(x=>`<tr><td>${dateID(x.paid_date)}</td><td>${esc(x.recipient_name)}</td><td>${x.share_percent==null?'-':Number(x.share_percent).toLocaleString('id-ID',{maximumFractionDigits:2})+'%'}</td><td>${money(x.amount)}</td><td>${esc(x.notes||'-')}</td></tr>`).join('');
+  const rows=list.map(x=>`<tr><td>${dateID(x.paid_date)}${x.original_paid_date&&x.original_paid_date!==x.paid_date?`<small class="muted analytics-client">Sebelumnya ${dateID(x.original_paid_date)}</small>`:''}</td><td>${esc(x.recipient_name)}</td><td>${x.share_percent==null?'-':Number(x.share_percent).toLocaleString('id-ID',{maximumFractionDigits:2})+'%'}</td><td>${money(x.amount)}</td><td>${esc(x.notes||'-')}</td></tr>`).join('');
   const intro=closed?`<div class="notice"><strong>Keuangan ditutup pada ${dateID(p.finance_closed_at?.slice(0,10))}.</strong> Penambahan transaksi operasional dinonaktifkan pada aplikasi ini. Bagi hasil dicatat terpisah agar tidak mengurangi laba proyek dua kali.</div><div class="work-volume-summary"><div><span>Pemasukan Final</span><strong>${money(p.finance_close_income)}</strong></div><div><span>Biaya Final</span><strong>${money(p.finance_close_expense)}</strong></div><div><span>Laba Final</span><strong>${money(p.finance_close_profit)}</strong></div><div><span>Sudah Dibagikan</span><strong>${money(profitShareTotal(id))}</strong></div><div><span>Sisa Laba</span><strong>${money(profitShareRemaining(id))}</strong></div></div>`:`<div class="notice warning">Bagi hasil dibuka setelah proyek berstatus Selesai, seluruh tagihan lunas, dan semua biaya telah dicatat. Setelah ditutup, transaksi baru diblokir di aplikasi. Pastikan semua tim menggunakan versi terbaru.</div><div class="work-volume-summary"><div><span>Margin Saat Ini</span><strong>${money(f.margin)}</strong></div><div><span>Tagihan Tersisa</span><strong>${money(f.receivable)}</strong></div></div>`;
   const changed=closed&&!rrFinanceMatches(p._rrMeta.close,p,f);
   const action=p._rrInvalid?'<span class="pill warn">Data internal tidak terbaca</span>':changed?'<span class="pill warn">Keuangan berubah setelah tutup; pembagian diblokir. Periksa transaksi.</span>':closed?(list.length?(profitShareRemaining(id)>0?'<span class="pill warn">Ada riwayat pembagian sebelumnya. Pembagian otomatis diblokir untuk mencegah pembayaran ganda.</span>':'<span class="pill done">Seluruh laba sudah dibagikan</span>'):Number.isSafeInteger(Number(p.finance_close_profit))&&Number(p.finance_close_profit)>=2?`<button class="btn primary small" data-action="new-profit-share" data-id="${id}">Bagi Hasil 50:50</button>`:'<span class="pill done">Tidak ada laba yang dapat dibagi dua</span>'):(ready?`<button class="btn primary small" data-action="close-finance" data-id="${id}">Tutup Keuangan & Tetapkan Laba</button>`:'<span class="muted">Selesaikan proyek dan pelunasan terlebih dahulu.</span>');
-  return `<section class="tab-pane" data-pane="profit"><div class="detail-actions">${action}</div>${intro}<h3>Riwayat Pembagian</h3><div class="table-wrap"><table><thead><tr><th>Tanggal</th><th>Penerima</th><th>Persentase</th><th>Nominal</th><th>Keterangan</th></tr></thead><tbody>${rows||'<tr><td colspan="5">Belum ada pembagian keuntungan.</td></tr>'}</tbody></table></div></section>`;
+  const dateReview=rrShareDateReview(list);
+  const dateCorrection=dateReview?`<div class="notice warning">Tanggal bagi hasil tidak sama. ${dateReview.safe?`Tanggal paling awal: <strong>${dateID(dateReview.earliest)}</strong>. <button type="button" class="btn ghost small" data-action="correct-profit-dates" data-id="${esc(id)}">Samakan ke tanggal paling awal</button>`:'Ada lebih dari satu pasangan atau tanggal tidak valid. Periksa riwayat sebelum koreksi.'}</div>`:'';
+  return `<section class="tab-pane" data-pane="profit"><div class="detail-actions">${action}</div>${intro}${dateCorrection}<h3>Riwayat Pembagian</h3><div class="table-wrap"><table><thead><tr><th>Tanggal</th><th>Penerima</th><th>Persentase</th><th>Nominal</th><th>Keterangan</th></tr></thead><tbody>${rows||'<tr><td colspan="5">Belum ada pembagian keuntungan.</td></tr>'}</tbody></table></div></section>`;
 }
 
 async function closeProjectFinance(id){

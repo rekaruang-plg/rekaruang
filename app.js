@@ -72,6 +72,7 @@ async function enterApp(){
   showGate('#appShell');
   $('#userEmail').textContent=session?.user?.email||'';
   await loadData();
+  await rrApplyLegacyShareDateCorrections();
   renderAll();
 }
 async function loadData(){
@@ -615,6 +616,7 @@ document.addEventListener('click',async e=>{
   if(a.dataset.action==='delete-work-item')deleteWorkItem(a.dataset.workId);
   if(a.dataset.action==='close-finance')closeProjectFinance(id);
   if(a.dataset.action==='new-profit-share')openProfitShareDialog(id);
+  if(a.dataset.action==='correct-profit-dates')correctProfitShareDates(id);
   if(a.dataset.action==='jump-profit'){renderProjectDetail(id);$('#projectDetailDialog').showModal();const tab=$('[data-tab="profit"]',$('#projectDetailContent'));tab?.click()}
 
   if(a.dataset.action==='update-progress')openProgress(id);

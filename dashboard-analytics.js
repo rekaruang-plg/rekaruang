@@ -89,7 +89,17 @@ function renderDashboardProfitRanking(rows){
   const sorted=[...rows].sort((a,b)=>dashboardProfitSort==='margin'?(b.margin??-Infinity)-(a.margin??-Infinity)||b.profit-a.profit:b.profit-a.profit||(b.margin??-Infinity)-(a.margin??-Infinity));
   document.querySelector('#dashboardProfitRanking').innerHTML=dashboardAnalyticsTable(['#','Proyek / Client','Nilai Kontrak','Biaya Tercatat','Profit','Margin','Jenis Profit'],sorted.map((r,i)=>'<tr><td>'+(i+1)+'</td><td>'+dashboardProjectLink(r.project)+'<small class="muted analytics-client">'+esc(r.project.client_name||'—')+'</small></td>'+dashboardAnalyticsMoney(r.value)+dashboardAnalyticsMoney(r.expense)+dashboardAnalyticsMoney(r.profit)+'<td class="'+(r.margin!==null&&r.margin<0?'analytics-negative':'')+'">'+(r.margin===null?'—':r.margin.toLocaleString('id-ID',{maximumFractionDigits:2})+'%')+'</td><td><span class="pill '+(r.final?'done':'warn')+'">'+(r.final?'Final':r.closed?'Perlu verifikasi':'Estimasi')+'</span></td></tr>'),'Belum ada proyek pada periode ini.');
 }
+function renderDashboardShareDates(){
+  const grouped=new Map();
+  for(const x of state.profitDistributions){const items=grouped.get(x.project_id)||[];items.push(x);grouped.set(x.project_id,items)}
+  const reviews=state.projects.map(p=>({project:p,review:rrShareDateReview(grouped.get(p.id)||[])})).filter(x=>x.review);
+  const safeCount=reviews.filter(x=>x.review.safe).length;
+  document.querySelector('#dashboardShareDateSummary').textContent=reviews.length+' proyek dengan tanggal berbeda / tidak valid; '+safeCount+' pasangan dapat dikoreksi. Riwayat dengan beberapa pembayaran perlu diperiksa manual.';
+  const describe=(r,name)=>r.rows.filter(x=>dashboardRecipient(x.recipient_name)===name).map(x=>esc(x.paid_date||'Tanggal kosong')+' · '+money(x.amount)).join('<br>')||'—';
+  document.querySelector('#dashboardShareDates').innerHTML=dashboardAnalyticsTable(['Proyek','Fransen','Malian','Tanggal Paling Awal','Tindakan'],reviews.map(({project,review})=>'<tr><td>'+dashboardProjectLink(project,'jump-profit')+'</td><td>'+describe(review,'Fransen')+'</td><td>'+describe(review,'Malian')+'</td><td>'+esc(review.earliest||'—')+'</td><td>'+(review.safe&&!project._rrInvalid?'<button type="button" class="btn ghost small" data-action="correct-profit-dates" data-id="'+esc(project.id)+'">Samakan tanggal</button>':'<span class="pill warn">Periksa manual</span>')+'</td></tr>'),'Tidak ditemukan perbedaan tanggal pada proyek yang memiliki kedua penerima.');
+}
 function renderDashboardAnalytics(period,f){
+  renderDashboardShareDates();
   const rows=dashboardProjectAnalytics(state.projects,state.transactions,period);
   dashboardLastAnalytics=rows;renderDashboardProfitRanking(rows);
   const piutang=rows.filter(r=>r.receivable>0).sort((a,b)=>b.receivable-a.receivable);
