@@ -117,21 +117,95 @@ function financeTotals(projects,transactions,distributions){
   const receivable=projects.reduce((sum,p)=>sum+Math.max(0,Number(p.project_value||0)-(incomeByProject.get(p.id)||0)),0);
   return {totalValue,income,expense,distributed,receivable,cash:income-expense-distributed,by};
 }
-function renderDashboard(){
-  const f=financeTotals(state.projects,state.transactions,state.profitDistributions);
-  $('#metricCards').innerHTML=metric('Total Nilai Semua Proyek',money(f.totalValue),'Nilai kontrak / deal')+metric('Pemasukan Proyek',money(f.income),'Kas masuk tercatat')+metric('Pengeluaran Operasional',money(f.expense),'Bahan + jasa + design')+metric('Bagi Hasil',money(f.distributed),'Total pembagian laba tercatat')+metric('Sisa Tagihan',money(f.receivable),'Total tagihan yang belum diterima')+metric('Sisa Uang Saat Ini',money(f.cash),'Pemasukan − pengeluaran − bagi hasil',f.cash<0?'cash-negative':'cash-current');
-  const active=state.projects.filter(x=>!['Selesai','Hold'].includes(x.status));
-  $('#activeProjectsHeading').textContent='Proyek Aktif ('+active.length+')';
-  const recent=active.slice(0,6);
-  $('#recentProjects').innerHTML=recent.length?recent.map(p=>`<div class="project-row"><div class="row-main"><strong>${esc(p.name)}</strong><span>${esc(p.client_name)} • ${esc(p.project_code||'')}</span></div><div>${statusPill(p.status)}<div style="margin-top:5px;text-align:right;font-weight:900">${money(p.project_value)}</div></div></div>`).join(''):empty('Belum ada proyek aktif.');
-  const acts=[];
-  state.progress.forEach(x=>acts.push({date:x.progress_date,title:`${projectById(x.project_id)?.name||'Proyek'} → ${x.stage}`,sub:x.notes||'Update progress'}));
-  state.transactions.forEach(x=>acts.push({date:x.tx_date,title:`${x.type==='income'?'Pemasukan':'Pengeluaran'} ${money(x.amount)}`,sub:projectById(x.project_id)?.name||''}));
-  state.profitDistributions.forEach(x=>acts.push({date:x.paid_date,title:`Bagi Hasil ${money(x.amount)} — ${x.recipient_name}`,sub:projectById(x.project_id)?.name||''}));
-  acts.sort((a,b)=>String(b.date).localeCompare(String(a.date)));
-  $('#recentActivity').innerHTML=acts.length?acts.slice(0,8).map(a=>`<div class="activity-row"><div class="row-main"><strong>${esc(a.title)}</strong><span>${esc(a.sub)}</span></div><span class="muted">${dateID(a.date)}</span></div>`).join(''):empty('Belum ada aktivitas.');
-  $('#pipelineBoard').innerHTML=STAGES.map(s=>`<div class="pipeline-col"><strong>${esc(s)}</strong><b>${state.projects.filter(p=>p.status===s).length}</b><span class="muted">proyek</span></div>`).join('');
+let dashboardPeriod={mode:'all',start:null,end:null};
+function dashboardLocalDate(value=new Date()){
+  if(typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value))return value;
+  if(!value)return '';
+  const d=new Date(value);if(Number.isNaN(d.getTime()))return '';
+  const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(d);
+  const part=type=>parts.find(x=>x.type===type)?.value;
+  return part('year')+'-'+part('month')+'-'+part('day');
 }
+function dashboardMonthBounds(month){
+  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw Error('Pilih bulan yang valid.');
+  const [y,m]=month.split('-').map(Number);
+  const day=new Date(Date.UTC(y,m,0)).getUTCDate();
+  return {mode:'month',start:month+'-01',end:month+'-'+String(day).padStart(2,'0')};
+}
+function dashboardProjectDate(p){return dashboardLocalDate(p.start_date)||dashboardLocalDate(p.created_at)}
+function dashboardInPeriod(date,period){
+  if(period.mode==='all')return true;
+  const d=dashboardLocalDate(date);
+  return !!d&&d>=period.start&&d<=period.end;
+}
+function dashboardPeriodTotals(projects,transactions,distributions,period){
+  const selected=projects.filter(p=>dashboardInPeriod(dashboardProjectDate(p),period));
+  const tx=transactions.filter(t=>dashboardInPeriod(t.tx_date,period));
+  const shares=distributions.filter(d=>dashboardInPeriod(d.paid_date,period));
+  const throughEnd=period.mode==='all'?transactions:transactions.filter(t=>{const d=dashboardLocalDate(t.tx_date);return d&&d<=period.end});
+  const sharesThroughEnd=period.mode==='all'?distributions:distributions.filter(t=>{const d=dashboardLocalDate(t.paid_date);return d&&d<=period.end});
+  const flow=financeTotals(selected,tx,shares);
+  const receivable=financeTotals(selected,throughEnd,[]).receivable;
+  const closing=financeTotals([],throughEnd,sharesThroughEnd).cash;
+  const recipients={Fransen:0,Malian:0,Lainnya:0};
+  for(const d of shares){
+    const name=String(d.recipient_name||'').trim().toLowerCase();
+    const key=name==='fransen'?'Fransen':name==='malian'?'Malian':'Lainnya';
+    recipients[key]+=Number(d.amount||0);
+  }
+  return {...flow,receivable,closing,opening:closing-flow.cash,selected,tx,shares,recipients};
+}
+function dashboardMetricBreakdown(label,value,detail=''){
+  return '<div><span>'+esc(label)+'</span><strong>'+money(value)+'</strong>'+(detail?'<small>'+esc(detail)+'</small>':'')+'</div>';
+}
+function renderDashboard(){
+  const period=dashboardPeriod,all=period.mode==='all';
+  const f=dashboardPeriodTotals(state.projects,state.transactions,state.profitDistributions,period);
+  $('#dashboardPeriodInfo').textContent=all?'Semua waktu • Seluruh proyek dan transaksi tercatat.':'Periode '+dateID(period.start)+' – '+dateID(period.end)+' • Proyek menurut tanggal mulai (atau tanggal dibuat); kas dan bagi hasil menurut tanggal transaksi. Sisa tagihan proyek terpilih dan saldo kas dihitung sampai akhir periode.';
+  $('#metricCards').innerHTML=metric(all?'Total Nilai Semua Proyek':'Nilai Proyek Periode',money(f.totalValue),f.selected.length+' proyek • Nilai kontrak')+metric('Pemasukan Proyek',money(f.income),all?'Kas masuk tercatat':'Pemasukan selama periode')+metric('Pengeluaran Operasional',money(f.expense),'Bahan + jasa + design')+metric('Bagi Hasil',money(f.distributed),'Total pembagian laba tercatat')+metric('Sisa Tagihan',money(f.receivable),all?'Total tagihan belum diterima':'Proyek terpilih • s.d. akhir periode')+metric(all?'Sisa Uang Saat Ini':'Saldo Kas Akhir Periode',money(f.closing),all?'Pemasukan − pengeluaran − bagi hasil':'Kas kumulatif s.d. akhir periode',f.closing<0?'cash-negative':'cash-current');
+  $('#dashboardProfitShares').innerHTML=dashboardMetricBreakdown('Fransen',f.recipients.Fransen,'Bagi hasil tercatat')+dashboardMetricBreakdown('Malian',f.recipients.Malian,'Bagi hasil tercatat')+(f.recipients.Lainnya!==0?dashboardMetricBreakdown('Penerima Lain',f.recipients.Lainnya,'Riwayat bagi hasil sebelumnya'):'')+dashboardMetricBreakdown('Total Bagi Hasil',f.distributed,'Seluruh penerima');
+  const otherExpense=f.expense-f.by.Bahan-f.by.Jasa-f.by.Design;
+  $('#dashboardCashBreakdown').innerHTML=dashboardMetricBreakdown('Bahan',f.by.Bahan)+dashboardMetricBreakdown('Jasa',f.by.Jasa)+dashboardMetricBreakdown('Design',f.by.Design)+(otherExpense!==0?dashboardMetricBreakdown('Pengeluaran Lain',otherExpense):'')+(!all?dashboardMetricBreakdown('Saldo Awal Periode',f.opening,'Kas sebelum periode'):'')+dashboardMetricBreakdown(all?'Kas Bersih Tercatat':'Arus Kas Bersih Periode',f.cash,'Pemasukan − pengeluaran − bagi hasil');
+  const active=f.selected.filter(x=>!['Selesai','Hold'].includes(x.status));
+  $('#activeProjectsHeading').textContent=all?'Proyek Aktif ('+active.length+')':'Proyek Periode ('+f.selected.length+') • Aktif '+active.length;
+  const recent=all?active.slice(0,6):f.selected;
+  $('#recentProjects').innerHTML=recent.length?recent.map(p=>'<div class="project-row"><div class="row-main"><strong>'+esc(p.name)+'</strong><span>'+esc(p.client_name)+' • '+esc(p.project_code||'')+'</span></div><div>'+statusPill(p.status)+'<div style="margin-top:5px;text-align:right;font-weight:900">'+money(p.project_value)+'</div></div></div>').join(''):empty(all?'Belum ada proyek aktif.':'Tidak ada proyek pada periode ini.');
+  const acts=[];
+  state.progress.filter(x=>dashboardInPeriod(x.progress_date,period)).forEach(x=>acts.push({date:x.progress_date,title:(projectById(x.project_id)?.name||'Proyek')+' → '+x.stage,sub:x.notes||'Update progress'}));
+  f.tx.forEach(x=>acts.push({date:x.tx_date,title:(x.type==='income'?'Pemasukan':'Pengeluaran')+' '+money(x.amount),sub:projectById(x.project_id)?.name||''}));
+  f.shares.forEach(x=>acts.push({date:x.paid_date,title:'Bagi Hasil '+money(x.amount)+' — '+x.recipient_name,sub:projectById(x.project_id)?.name||''}));
+  acts.sort((a,b)=>String(b.date).localeCompare(String(a.date)));
+  $('#recentActivity').innerHTML=acts.length?acts.slice(0,8).map(a=>'<div class="activity-row"><div class="row-main"><strong>'+esc(a.title)+'</strong><span>'+esc(a.sub)+'</span></div><span class="muted">'+dateID(a.date)+'</span></div>').join(''):empty('Belum ada aktivitas pada periode ini.');
+  $('#pipelineBoard').innerHTML=STAGES.map(s=>'<div class="pipeline-col"><strong>'+esc(s)+'</strong><b>'+f.selected.filter(p=>p.status===s).length+'</b><span class="muted">proyek</span></div>').join('');
+}
+function syncDashboardFilter(){
+  const mode=$('#dashboardPeriodMode').value;
+  $('#dashboardMonthLabel').classList.toggle('hidden',mode!=='month');
+  $('#dashboardStartLabel').classList.toggle('hidden',mode!=='range');
+  $('#dashboardEndLabel').classList.toggle('hidden',mode!=='range');
+  $('#dashboardMonth').required=mode==='month';
+  $('#dashboardStart').required=mode==='range';
+  $('#dashboardEnd').required=mode==='range';
+}
+$('#dashboardMonth').value=dashboardLocalDate().slice(0,7);
+$('#dashboardStart').value=dashboardLocalDate().slice(0,7)+'-01';
+$('#dashboardEnd').value=dashboardLocalDate();
+$('#dashboardPeriodMode').onchange=syncDashboardFilter;
+$('#dashboardFilterForm').onsubmit=e=>{
+  e.preventDefault();
+  const mode=$('#dashboardPeriodMode').value;
+  try{
+    if(mode==='all')dashboardPeriod={mode:'all',start:null,end:null};
+    else if(mode==='month')dashboardPeriod=dashboardMonthBounds($('#dashboardMonth').value);
+    else{
+      const start=$('#dashboardStart').value,end=$('#dashboardEnd').value;
+      if(!start||!end||start>end)throw Error('Tanggal mulai harus sebelum atau sama dengan tanggal akhir.');
+      dashboardPeriod={mode:'range',start,end};
+    }
+    renderDashboard();
+  }catch(err){alert(err.message)}
+};
+syncDashboardFilter();
 function metric(label,value,sub,style=""){return `<div class="metric-card ${style}"><span>${esc(label)}</span><strong>${value}</strong><small>${esc(sub)}</small></div>`}
 
 function renderProjects(){

@@ -58,12 +58,22 @@
       </header>
 
       <section id="dashboardView" class="view active">
+        <form id="dashboardFilterForm" class="dashboard-filter">
+          <label>Periode<select id="dashboardPeriodMode" class="input"><option value="all">Semua waktu</option><option value="month">Per bulan</option><option value="range">Rentang tanggal</option></select></label>
+          <label id="dashboardMonthLabel" class="hidden">Bulan<input id="dashboardMonth" class="input" type="month"></label>
+          <label id="dashboardStartLabel" class="hidden">Dari tanggal<input id="dashboardStart" class="input" type="date"></label>
+          <label id="dashboardEndLabel" class="hidden">Sampai tanggal<input id="dashboardEnd" class="input" type="date"></label>
+          <button class="btn primary" type="submit">Terapkan Filter</button>
+        </form>
+        <p id="dashboardPeriodInfo" class="muted dashboard-period-info"></p>
         <div id="metricCards" class="metrics"></div>
+        <section class="panel"><div class="panel-head"><div><h2>Rincian Bagi Hasil</h2><p class="muted">Berdasarkan pembagian yang sudah tercatat pada periode terpilih.</p></div></div><div id="dashboardProfitShares" class="work-volume-summary"></div></section>
+        <section class="panel"><div class="panel-head"><div><h2>Rincian Arus Kas</h2><p class="muted">Pengeluaran operasional dan perubahan kas pada periode terpilih.</p></div></div><div id="dashboardCashBreakdown" class="work-volume-summary"></div></section>
         <div class="grid-2">
           <section class="panel"><div class="panel-head"><h2 id="activeProjectsHeading">Proyek Aktif</h2><button class="link-btn" data-go="projects">Lihat semua</button></div><div id="recentProjects"></div></section>
           <section class="panel"><div class="panel-head"><h2>Aktivitas Terbaru</h2></div><div id="recentActivity"></div></section>
         </div>
-        <section class="panel"><div class="panel-head"><div><h2>Pipeline Project</h2><p class="muted">Jumlah proyek pada setiap tahapan kerja.</p></div></div><div id="pipelineBoard" class="pipeline-board"></div></section>
+        <section class="panel"><div class="panel-head"><div><h2>Pipeline Project</h2><p class="muted">Status terkini proyek yang masuk periode terpilih (bukan riwayat status).</p></div></div><div id="pipelineBoard" class="pipeline-board"></div></section>
       </section>
 
       <section id="projectsView" class="view">
