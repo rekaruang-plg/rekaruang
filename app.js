@@ -72,6 +72,7 @@ async function enterApp(){
   showGate('#appShell');
   $('#userEmail').textContent=session?.user?.email||'';
   await loadData();
+  await rrApplyLegacyShareDateCorrections();
   renderAll();
 }
 async function loadData(){
