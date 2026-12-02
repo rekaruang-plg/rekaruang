@@ -12,7 +12,7 @@ function rrOpsDateAdd(date,days){
 }
 function rrOpsPlan(p){
   const raw=p._rrMeta?.operations||{}, defaults=rrOpsDefaults();
-  return {budget:{Bahan:null,Jasa:null,Design:null,Lainnya:null,...raw.budget},deadline:raw.deadline??rrOpsDateAdd(p.start_date,defaults.duration),warranty:raw.warranty??defaults.warranty,terms:raw.terms||null};
+  return {budget:{Bahan:null,Jasa:null,Design:null,Lainnya:null,...raw.budget},deadline:raw.deadline??'',warranty:raw.warranty??defaults.warranty,terms:raw.terms||null};
 }
 function rrOpsTermRows(value,terms,income){
   if(!terms)return [];
@@ -42,13 +42,13 @@ function rrOpsWarrantyEnd(date,months){
 function rrOpsPlanPane(id){
   const p=projectById(id),plan=rrOpsPlan(p),f=financials(id),d=rrOpsDefaults(),terms=plan.terms||[{percent:d.dp,due:''},{percent:d.progress,due:''},{percent:d.final,due:''}];
   const actual={...f.byCat,Lainnya:f.expense-Number(f.byCat.Bahan||0)-Number(f.byCat.Jasa||0)-Number(f.byCat.Design||0)};
-  const hasBudget=RR_BUDGET_CATS.some(k=>plan.budget[k]!=null);
+  const hasBudget=RR_BUDGET_CATS.some(k=>plan.budget[k]!=null),completeBudget=RR_BUDGET_CATS.every(k=>plan.budget[k]!=null);
   const budget=RR_BUDGET_CATS.reduce((sum,k)=>sum+Number(plan.budget[k]||0),0);
   const done=rrOpsCompletionDate(p),end=rrOpsWarrantyEnd(done,Number(plan.warranty)),todayWib=dashboardLocalDate();
   const locked=p._rrInvalid||p.finance_closed_at;
   const rows=RR_BUDGET_CATS.map(k=>'<tr><td>'+k+'</td><td><input class="input ops-money" type="number" min="0" step="1" name="budget_'+k+'" value="'+esc(plan.budget[k]??'')+'" placeholder="Belum diisi"></td><td>'+money(actual[k]||0)+'</td><td>'+(plan.budget[k]==null?'—':money(Number(plan.budget[k])-Number(actual[k]||0)))+'</td></tr>').join('');
   const termRows=rrOpsTermRows(p.project_value,terms,f.income);
-  return '<section class="tab-pane" data-pane="operations"><h3>RAB, Jadwal & Termin</h3><div class="notice">RAB adalah target biaya, bukan transaksi. Termin menggunakan alokasi pembayaran berurutan DP → Progress → Pelunasan. Tidak menambah transaksi otomatis.</div><form id="rrOpsPlanForm" data-project="'+esc(id)+'"><fieldset '+(locked?'disabled':'')+' class="ops-fieldset"><div class="form-grid"><label>Target selesai<input class="input" type="date" name="deadline" value="'+esc(plan.deadline)+'"></label><label>Garansi (bulan)<input class="input" type="number" name="warranty" min="0" max="120" step="1" value="'+esc(plan.warranty)+'"></label></div><p class="muted">'+(plan.deadline?'Target '+dateID(plan.deadline)+(p.status!=='Selesai'&&plan.deadline<todayWib?' • Terlambat':''):'Target belum ditetapkan')+(done?' • BAST akhir '+dateID(done)+' • Garansi hingga '+dateID(end):' • Garansi dihitung dari BAST akhir Signed')+'</p><h3>RAB vs Realisasi</h3><div class="table-wrap"><table><thead><tr><th>Kategori</th><th>Anggaran</th><th>Realisasi</th><th>Sisa Anggaran</th></tr></thead><tbody>'+rows+'</tbody></table></div><div class="work-volume-summary">'+dashboardMetricBreakdown('Total anggaran',budget,hasBudget?'RAB tercatat':'Belum diisi')+dashboardMetricBreakdown('Pengeluaran aktual',f.expense)+(hasBudget?dashboardMetricBreakdown('Target profit',Number(p.project_value)-budget):'')+dashboardMetricBreakdown('Estimasi profit saat ini',f.margin,Number(p.project_value)>0?'Margin '+(f.margin/Number(p.project_value)*100).toFixed(1)+'% • Target browser '+d.targetMargin+'%':'Nilai kontrak belum diisi')+'</div><h3>Termin Pembayaran</h3><p class="muted">'+(plan.terms?'Termin proyek tersimpan.':'Simulasi default — simpan untuk menetapkan termin proyek.')+'</p><div class="table-wrap"><table><thead><tr><th>Termin</th><th>%</th><th>Jatuh tempo</th><th>Tagihan</th><th>Alokasi dibayar</th><th>Sisa</th><th>Invoice</th></tr></thead><tbody>'+termRows.map((t,i)=>'<tr><td>'+t.name+'</td><td><input name="term_'+i+'" type="number" class="input ops-percent" min="0" max="100" step="0.01" value="'+t.percent+'" required></td><td><input name="due_'+i+'" type="date" class="input" value="'+esc(t.due)+'"></td><td>'+money(t.amount)+'</td><td>'+money(t.paid)+'</td><td>'+money(t.outstanding)+(t.due&&t.due<todayWib&&t.outstanding>0?' <span class="pill warn">Jatuh tempo</span>':'')+'</td><td>'+(plan.terms&&t.outstanding>0?'<button type="button" class="btn ghost small" data-action="ops-term-invoice" data-id="'+esc(id)+'" data-term-index="'+i+'">Invoice</button>':'—')+'</td></tr>').join('')+'</tbody></table></div><div class="modal-actions"><button class="btn primary" type="submit">Simpan RAB & Termin</button></div></fieldset></form>'+(locked?'<p class="muted">Rencana proyek terkunci setelah tutup keuangan atau metadata tidak terbaca.</p>':'')+'</section>';
+  return '<section class="tab-pane" data-pane="operations"><h3>RAB, Jadwal & Termin</h3><div class="notice">RAB adalah target biaya, bukan transaksi. Termin menggunakan alokasi pembayaran berurutan DP → Progress → Pelunasan. Tidak menambah transaksi otomatis.</div><form id="rrOpsPlanForm" data-project="'+esc(id)+'"><fieldset '+(locked?'disabled':'')+' class="ops-fieldset"><div class="form-grid"><label>Target selesai<input class="input" type="date" name="deadline" value="'+esc(plan.deadline||(!p._rrMeta?.operations?rrOpsDateAdd(p.start_date,d.duration):''))+'"></label><label>Garansi (bulan)<input class="input" type="number" name="warranty" min="0" max="120" step="1" value="'+esc(plan.warranty)+'"></label></div><p class="muted">'+(plan.deadline?'Target '+dateID(plan.deadline)+(p.status!=='Selesai'&&plan.deadline<todayWib?' • Terlambat':''):'Target belum ditetapkan')+(done?' • BAST akhir '+dateID(done)+' • Garansi hingga '+dateID(end):' • Garansi dihitung dari BAST akhir Signed')+'</p><h3>RAB vs Realisasi</h3><div class="table-wrap"><table><thead><tr><th>Kategori</th><th>Anggaran</th><th>Realisasi</th><th>Sisa Anggaran</th></tr></thead><tbody>'+rows+'</tbody></table></div><div class="work-volume-summary">'+dashboardMetricBreakdown('Total anggaran',budget,hasBudget?(completeBudget?'RAB lengkap':'RAB belum lengkap'):'Belum diisi')+dashboardMetricBreakdown('Pengeluaran aktual',f.expense)+(completeBudget?dashboardMetricBreakdown('Target profit',Number(p.project_value)-budget):'')+dashboardMetricBreakdown('Estimasi profit saat ini',f.margin,Number(p.project_value)>0?'Margin '+(f.margin/Number(p.project_value)*100).toFixed(1)+'% • Target browser '+d.targetMargin+'%':'Nilai kontrak belum diisi')+'</div><h3>Termin Pembayaran</h3><p class="muted">'+(plan.terms?'Termin proyek tersimpan.':'Simulasi default — simpan untuk menetapkan termin proyek.')+'</p><div class="table-wrap"><table><thead><tr><th>Termin</th><th>%</th><th>Jatuh tempo</th><th>Tagihan</th><th>Alokasi dibayar</th><th>Sisa</th><th>Invoice</th></tr></thead><tbody>'+termRows.map((t,i)=>'<tr><td>'+t.name+'</td><td><input name="term_'+i+'" type="number" class="input ops-percent" min="0" max="100" step="0.01" value="'+t.percent+'" required></td><td><input name="due_'+i+'" type="date" class="input" value="'+esc(t.due)+'"></td><td>'+money(t.amount)+'</td><td>'+money(t.paid)+'</td><td>'+money(t.outstanding)+(t.due&&t.due<todayWib&&t.outstanding>0?' <span class="pill warn">Jatuh tempo</span>':'')+'</td><td>'+(plan.terms&&t.outstanding>0?'<button type="button" class="btn ghost small" data-action="ops-term-invoice" data-id="'+esc(id)+'" data-term-index="'+i+'">Invoice</button>':'—')+'</td></tr>').join('')+'</tbody></table></div><div class="modal-actions"><button class="btn primary" type="submit">Simpan RAB & Termin</button></div></fieldset></form>'+(locked?'<p class="muted">Rencana proyek terkunci setelah tutup keuangan atau metadata tidak terbaca.</p>':'')+'</section>';
 }
 let rrOpsSaving=false;
 async function rrOpsSavePlan(form){
@@ -83,16 +83,21 @@ function rrOpsSetOptions(el,options,label){
 function rrOpsFinanceFilters(){
   return {query:$('#rrFinanceQuery').value,project:$('#rrFinanceProject').value,type:$('#rrFinanceType').value,category:$('#rrFinanceCategory').value,from:$('#rrFinanceFrom').value,to:$('#rrFinanceTo').value};
 }
+function rrOpsDailyBalances(ledger){
+  const daily=new Map();
+  for(const t of ledger){const date=String(t.tx_date||'');if(!date)continue;const n=Number(t.amount||0)*(t.type==='income'?1:-1);daily.set(date,(daily.get(date)||0)+n)}
+  let balance=0;const totals=new Map();for(const date of [...daily.keys()].sort()){balance+=daily.get(date);totals.set(date,balance)}return totals;
+}
 function rrOpsFinanceView(){
-  const ledger=rrOpsFinanceLedger();
+  const ledger=rrOpsFinanceLedger(),balances=rrOpsDailyBalances(ledger);
   rrOpsSetOptions($('#rrFinanceProject'),state.projects.map(p=>[p.id,p.name]),'Semua proyek');
   rrOpsSetOptions($('#rrFinanceCategory'),[...new Set(ledger.map(rrOpsCategory))].sort().map(x=>[x,x]),'Semua kategori');
   const filters=rrOpsFinanceFilters();
-  if(filters.from&&filters.to&&filters.from>filters.to){$('#rrFinanceInfo').textContent='Rentang tanggal tidak valid.';$('#allTransactionsBody').innerHTML='<tr><td colspan="7">Perbaiki rentang tanggal.</td></tr>';return}
+  if(filters.from&&filters.to&&filters.from>filters.to){$('#rrFinanceInfo').textContent='Rentang tanggal tidak valid.';$('#allTransactionsBody').innerHTML='<tr><td colspan="8">Perbaiki rentang tanggal.</td></tr>';return}
   const list=rrOpsFilteredLedger(ledger,filters,state.projects);
   const income=list.filter(t=>t.type==='income').reduce((a,t)=>a+Number(t.amount||0),0),expense=list.filter(t=>t.type==='expense').reduce((a,t)=>a+Number(t.amount||0),0),shares=list.filter(t=>t.type==='distribution').reduce((a,t)=>a+Number(t.amount||0),0);
   $('#rrFinanceInfo').textContent=list.length+' transaksi • Masuk '+money(income)+' • Biaya '+money(expense)+' • Bagi hasil '+money(shares)+' • Arus bersih '+money(income-expense-shares)+'. Kartu di atas tetap total seluruh waktu.';
-  $('#allTransactionsBody').innerHTML=list.length?list.map(t=>'<tr><td>'+dateID(t.tx_date)+'</td><td>'+esc(projectById(t.project_id)?.name||'-')+'</td><td>'+({income:'Pemasukan',expense:'Pengeluaran',distribution:'Distribusi Laba'}[t.type]||esc(t.type))+'</td><td>'+esc(rrOpsCategory(t))+'</td><td>'+esc(t.description)+'</td><td class="'+(t.type==='income'?'money-in':'money-out')+'">'+(t.type==='income'?'+':'-')+' '+money(t.amount)+'</td><td>'+transactionActions(t)+'</td></tr>').join(''):'<tr><td colspan="7">Tidak ada transaksi sesuai filter.</td></tr>';
+  $('#allTransactionsBody').innerHTML=list.length?list.map(t=>'<tr><td>'+dateID(t.tx_date)+'</td><td>'+esc(projectById(t.project_id)?.name||'-')+'</td><td>'+({income:'Pemasukan',expense:'Pengeluaran',distribution:'Distribusi Laba'}[t.type]||esc(t.type))+'</td><td>'+esc(rrOpsCategory(t))+'</td><td>'+esc(t.description)+'</td><td class="'+(t.type==='income'?'money-in':'money-out')+'">'+(t.type==='income'?'+':'-')+' '+money(t.amount)+'</td><td>'+(balances.has(t.tx_date)?money(balances.get(t.tx_date)):'—')+'</td><td>'+transactionActions(t)+'</td></tr>').join(''):'<tr><td colspan="8">Tidak ada transaksi sesuai filter.</td></tr>';
 }
 function rrOpsCsvCell(value){
   let text=String(value??'');if(typeof value!=='number'&&/^[\s]*[=+\-@]/.test(text))text="'"+text;
@@ -103,8 +108,8 @@ function rrOpsDownload(name,text,type){
 }
 function rrOpsExportFinance(){
   const f=rrOpsFinanceFilters();if(f.from&&f.to&&f.from>f.to)return alert('Rentang tanggal tidak valid.');
-  const rows=rrOpsFilteredLedger(rrOpsFinanceLedger(),f,state.projects);
-  const data=[['Tanggal','Proyek','Client','Jenis','Kategori','Keterangan','Pemasukan','Pengeluaran','Bagi Hasil'],...rows.map(t=>[t.tx_date,projectById(t.project_id)?.name,projectById(t.project_id)?.client_name,t.type,rrOpsCategory(t),t.description,t.type==='income'?Number(t.amount):0,t.type==='expense'?Number(t.amount):0,t.type==='distribution'?Number(t.amount):0])];
+  const ledger=rrOpsFinanceLedger(),rows=rrOpsFilteredLedger(ledger,f,state.projects),balances=rrOpsDailyBalances(ledger);
+  const data=[['Tanggal','Proyek','Client','Jenis','Kategori','Keterangan','Pemasukan','Pengeluaran','Bagi Hasil','Saldo Akhir Hari (semua proyek)'],...rows.map(t=>[t.tx_date,projectById(t.project_id)?.name,projectById(t.project_id)?.client_name,t.type,rrOpsCategory(t),t.description,t.type==='income'?Number(t.amount):0,t.type==='expense'?Number(t.amount):0,t.type==='distribution'?Number(t.amount):0,balances.get(t.tx_date)??''])];
   rrOpsDownload('Reka-Ruang-Transaksi-'+dashboardLocalDate()+'.csv','\uFEFF'+data.map(r=>r.map(rrOpsCsvCell).join(';')).join('\r\n'),'text/csv;charset=utf-8');
 }
 function rrOpsRenderKanban(list){
@@ -189,4 +194,13 @@ function rrOpsProposalDetails(d){
   const items=Array.isArray(d.work_items_snapshot)?d.work_items_snapshot:[];if(!items.length)return '';
   const total=items.reduce((a,x)=>a+Number(x.subtotal||0),0),complete=items.every(x=>x.subtotal!=null);
   return '<div class="content-heading">Rincian Pekerjaan</div><table class="line-table"><thead><tr><th>Pekerjaan / Spesifikasi</th><th>Volume</th><th class="right">Harga satuan</th><th class="right">Subtotal</th></tr></thead><tbody>'+items.map(x=>'<tr><td>'+esc(x.name)+'<div class="muted-print">'+esc([x.length_cm!=null?'P '+x.length_cm+' cm':'',x.height_cm!=null?'T '+x.height_cm+' cm':'',x.width_cm!=null?'L '+x.width_cm+' cm':'','Unit '+(x.quantity||1),x.spec].filter(Boolean).join(' • '))+'</div></td><td>'+esc(Number(x.volume).toLocaleString('id-ID',{maximumFractionDigits:3})+' '+x.unit)+'</td><td class="right">'+(x.unit_price==null?'—':moneyCompact(x.unit_price))+'</td><td class="right">'+(x.subtotal==null?'—':moneyCompact(x.subtotal))+'</td></tr>').join('')+'</tbody></table><div class="document-note">Subtotal item berharga: '+moneyCompact(total)+(complete?'':' (belum semua item memiliki harga)')+(complete&&total!==Number(d.amount)?' • Nilai penawaran akhir sesuai total kontrak.':'')+'</div>';
+}
+
+function rrOpsExportMonthly(){
+  const f=rrOpsFinanceFilters();if(f.from&&f.to&&f.from>f.to)return alert('Rentang tanggal tidak valid.');
+  const selected=rrOpsFilteredLedger(rrOpsFinanceLedger(),f,state.projects);
+  const tx=selected.filter(t=>t.type!=='distribution'),shares=selected.filter(t=>t.type==='distribution').map(t=>({...t,paid_date:t.tx_date}));
+  const months=dashboardMonths(tx,shares,{mode:'all'});
+  const data=[['Bulan','Pemasukan','Biaya Operasional','Selisih sebelum Bagi Hasil','Fransen','Malian','Penerima Lain','Total Bagi Hasil','Arus Kas Bersih'],...months.map(m=>[m.month,m.income,m.expense,m.profit,m.Fransen,m.Malian,m.Lainnya,m.total,m.profit-m.total])];
+  rrOpsDownload('Reka-Ruang-Rekap-Bulanan-'+dashboardLocalDate()+'.csv','\uFEFF'+data.map(r=>r.map(rrOpsCsvCell).join(';')).join('\r\n'),'text/csv;charset=utf-8');
 }
