@@ -211,6 +211,42 @@ function rrNormalizeShareDates(items,at,by){
   return items.map(x=>x.paid_date===review.earliest?x:{...x,original_paid_date:x.original_paid_date??x.paid_date,paid_date:review.earliest,paid_date_corrected_at:at,paid_date_corrected_by:by});
 }
 const rrDateCorrectionsInFlight=new Set();
+// The owner requested normalization of legacy mismatched dates. Only an
+// unambiguous two-recipient pair qualifies; retain original dates for audit.
+function rrEligibleShareDateProjects(projects){
+  return projects.filter(p=>!p._rrInvalid&&rrShareDateReview(p._rrMeta?.profitDistributions||[])?.safe);
+}
+let rrBulkDateCorrectionRunning=false;
+async function rrNormalizeLegacyShareDates(projects){
+  const result={corrected:0,failed:0,skipped:0};
+  if(rrBulkDateCorrectionRunning||!session?.user?.id)return result;
+  rrBulkDateCorrectionRunning=true;
+  const actor=session.user.id;
+  try{
+    for(const p of rrEligibleShareDateProjects(projects)){
+      if(session?.user?.id!==actor)break;
+      if(rrDateCorrectionsInFlight.has(p.id)){result.skipped++;continue}
+      rrDateCorrectionsInFlight.add(p.id);
+      try{
+        const {row,meta}=await rrGetProject(p.id);
+        if(!rrShareDateReview(meta.profitDistributions)?.safe){result.skipped++;continue}
+        await rrWriteProject(p.id,async current=>({meta:{...current,profitDistributions:rrNormalizeShareDates(current.profitDistributions,new Date().toISOString(),actor)}}),row.notes??null);
+        result.corrected++;
+      }catch(err){result.failed++;console.warn('Koreksi tanggal bagi hasil tertunda:',p.id,err.message)}
+      finally{rrDateCorrectionsInFlight.delete(p.id)}
+    }
+  }finally{rrBulkDateCorrectionRunning=false}
+  return result;
+}
+async function rrApplyLegacyShareDateCorrections(){
+  if(!rrEligibleShareDateProjects(state.projects).length)return;
+  const result=await rrNormalizeLegacyShareDates(state.projects);
+  if(result.corrected||result.skipped){
+    try{await loadData()}catch(err){console.warn('Gagal memuat ulang data koreksi:',err.message);toast('Koreksi tersimpan. Refresh halaman untuk melihat tanggal terbaru.');return}
+  }
+  if(result.corrected||result.failed)toast(result.corrected+' proyek: tanggal bagi hasil disamakan'+(result.failed?'; '+result.failed+' gagal, periksa Audit Tanggal.':''));
+}
+
 async function correctProfitShareDates(id){
   if(rrDateCorrectionsInFlight.has(id))return;
   rrDateCorrectionsInFlight.add(id);
