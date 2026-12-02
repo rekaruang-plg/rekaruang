@@ -639,7 +639,7 @@ $$('.nav-btn').forEach(b=>b.onclick=()=>switchView(b.dataset.view));
 
 ['rrFinanceQuery','rrFinanceProject','rrFinanceType','rrFinanceCategory','rrFinanceFrom','rrFinanceTo'].forEach(id=>$('#'+id).addEventListener(id==='rrFinanceQuery'?'input':'change',rrOpsFinanceView));
 $('#rrFinanceReset').onclick=()=>{['rrFinanceQuery','rrFinanceProject','rrFinanceType','rrFinanceCategory','rrFinanceFrom','rrFinanceTo'].forEach(id=>$('#'+id).value='');rrOpsFinanceView()};
-$('#rrFinanceExport').onclick=rrOpsExportFinance;
+$('#rrFinanceExport').onclick=rrOpsExportFinance;$('#rrMonthlyExport').onclick=rrOpsExportMonthly;
 $('#rrDocSearch').oninput=renderDocuments;$('#rrDocType').onchange=renderDocuments;
 $('#rrBackupExport').onclick=rrOpsExportBackup;
 init();
