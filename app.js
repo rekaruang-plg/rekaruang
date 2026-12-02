@@ -118,7 +118,8 @@ function financeTotals(projects,transactions,distributions){
   return {totalValue,income,expense,distributed,receivable,cash:income-expense-distributed,by};
 }
 let dashboardPeriod={mode:'all',start:null,end:null};
-function dashboardLocalDate(value=new Date()){
+function dashboardLocalDate(value){
+  if(arguments.length===0)value=new Date();
   if(typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value))return value;
   if(!value)return '';
   const d=new Date(value);if(Number.isNaN(d.getTime()))return '';
