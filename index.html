@@ -87,24 +87,26 @@
           <input id="projectSearch" class="input" placeholder="Cari proyek, client, kode, lokasi..." />
           <select id="projectStatusFilter" class="input"><option value="">Semua tahap</option><option>Pengajuan</option><option>Deal</option><option>Design AI</option><option>Design Fix</option><option>Pengerjaan</option><option>Pemasangan</option><option>Selesai</option><option>Hold</option></select>
         </div>
-        <div id="projectsList" class="project-grid"></div>
+        <div class="ops-view-controls"><label>Tampilan <select id="rrProjectLayout" class="input"><option value="cards">Kartu proyek</option><option value="kanban">Kanban</option></select></label><label>Urutkan <select id="rrProjectSort" class="input"><option value="recent">Terbaru</option><option value="deadline">Target selesai</option><option value="receivable">Sisa tagihan terbesar</option></select></label></div><div id="projectsList" class="project-grid"></div>
       </section>
 
       <section id="financeView" class="view">
         <div id="financeSummary" class="metrics"></div>
         <section class="panel"><div class="panel-head"><div><h2>Rekap Bagi Hasil</h2><p class="muted">Hanya proyek yang selesai dan sudah ditutup keuangannya.</p></div></div><div id="profitDistributionOverview"></div></section>
-        <section class="panel"><div class="panel-head"><h2>Semua Transaksi</h2></div><div class="table-wrap"><table><thead><tr><th>Tanggal</th><th>Proyek</th><th>Jenis</th><th>Kategori</th><th>Keterangan</th><th>Nominal</th><th>Aksi</th></tr></thead><tbody id="allTransactionsBody"></tbody></table></div></section>
+        <section class="panel"><div class="panel-head"><h2>Semua Transaksi</h2><button type="button" id="rrFinanceExport" class="btn ghost small">Export CSV (Excel)</button></div><div class="ops-filter-grid"><input class="input" id="rrFinanceQuery" placeholder="Cari transaksi, client atau nominal"><select class="input" id="rrFinanceProject"><option value="">Semua proyek</option></select><select class="input" id="rrFinanceType"><option value="">Semua jenis</option><option value="income">Pemasukan</option><option value="expense">Pengeluaran</option><option value="distribution">Bagi hasil</option></select><select class="input" id="rrFinanceCategory"><option value="">Semua kategori</option></select><label>Dari tanggal<input id="rrFinanceFrom" class="input" type="date"></label><label>Sampai tanggal<input id="rrFinanceTo" class="input" type="date"></label><button id="rrFinanceReset" class="btn ghost small" type="button">Reset filter</button></div><p class="muted" id="rrFinanceInfo"></p><div class="table-wrap"><table><thead><tr><th>Tanggal</th><th>Proyek</th><th>Jenis</th><th>Kategori</th><th>Keterangan</th><th>Nominal</th><th>Aksi</th></tr></thead><tbody id="allTransactionsBody"></tbody></table></div></section>
       </section>
 
       <section id="documentsView" class="view">
         <section class="panel"><div class="panel-head"><div><h2>Generator Dokumen</h2><p class="muted">Invoice, Kwitansi, Proposal Penawaran, dan SPK mengambil data dari proyek.</p></div></div><div class="doc-generator-grid"><select id="docProjectSelect" class="input"><option value="">Pilih proyek...</option></select><select id="docTypeSelect" class="input"><option value="invoice">Invoice</option><option value="receipt">Kwitansi</option><option value="proposal">Proposal Penawaran</option><option value="spk">SPK</option></select><button id="openDocBuilderBtn" class="btn primary">Buat Dokumen</button></div></section>
-        <section class="panel"><div class="panel-head"><h2>Riwayat Dokumen</h2></div><div id="documentsList"></div></section>
+        <section class="panel"><div class="panel-head"><h2>Riwayat Dokumen</h2></div><div class="ops-filter-grid"><input id="rrDocSearch" class="input" placeholder="Cari nomor dokumen, client, proyek atau tanggal"><select id="rrDocType" class="input"><option value="">Semua dokumen</option><option value="invoice">Invoice</option><option value="receipt">Kwitansi</option><option value="proposal">Proposal</option><option value="spk">SPK</option></select></div><div id="documentsList"></div></section>
       </section>
 
       <section id="settingsView" class="view">
         <section class="panel settings-panel"><div class="panel-head"><div><h2>Identitas Dokumen</h2><p class="muted">Dipakai pada Invoice, Kwitansi, Proposal, SPK dan BAST.</p></div></div><form id="settingsForm" class="form-grid">
           <label>Nama Usaha<input class="input" name="business_name" value="Reka Ruang"></label><label>PIC<input class="input" name="pic"></label><label>No. WhatsApp<input class="input" name="phone"></label><label>Email<input class="input" name="email"></label><label class="span-2">Alamat<textarea class="input" name="address" rows="2"></textarea></label><label>Bank 1<input class="input" name="bank1"></label><label>No. Rekening 1<input class="input" name="account1"></label><label>Atas Nama 1<input class="input" name="account_name1"></label><label>Bank 2<input class="input" name="bank2"></label><label>No. Rekening 2<input class="input" name="account2"></label><label>Atas Nama 2<input class="input" name="account_name2"></label><div class="span-2 settings-actions"><button class="btn primary" type="submit">Simpan Pengaturan</button><button id="resetConnectionBtn" class="btn ghost" type="button">Ganti Supabase</button></div>
         </form></section>
+        <section class="panel"><div class="panel-head"><div><h2>Default Operasional</h2><p class="muted">Preferensi browser ini, bukan pengaturan perusahaan bersama. Termin dan garansi menjadi data proyek saat rencana disimpan.</p></div></div><form id="rrOpsDefaultsForm" class="form-grid"><label>DP (%)<input name="dp" type="number" min="0" max="100" step="0.01" class="input" required></label><label>Progress (%)<input name="progress" type="number" min="0" max="100" step="0.01" class="input" required></label><label>Pelunasan (%)<input name="final" type="number" min="0" max="100" step="0.01" class="input" required></label><label>Garansi (bulan)<input name="warranty" type="number" min="0" max="120" class="input" required></label><label>Target margin (%)<input name="targetMargin" type="number" min="0" max="100" step="0.01" class="input" required></label><label>Target durasi (hari)<input name="duration" type="number" min="1" max="3650" class="input" required></label><div class="span-2"><button class="btn primary" type="submit">Simpan Default Browser</button></div></form></section>
+        <section class="panel"><div class="panel-head"><div><h2>Salinan Data</h2><p class="muted">Unduh data yang sudah dimuat di sesi ini dalam JSON. Bukan backup database penuh; file gambar, PDF fisik dan akun pengguna tidak termasuk.</p></div><button type="button" id="rrBackupExport" class="btn ghost small">Unduh JSON</button></div></section>
       </section>
     </main>
   </div>
@@ -129,7 +131,7 @@
         <label id="workItemHeightLabel">Tinggi (cm)<input id="workItemHeight" class="input" name="height_cm" type="number" min="0.01" step="0.01"></label>
         <label>Lebar/Kedalaman (cm) — opsional<input class="input" name="width_cm" type="number" min="0" step="0.01"></label>
         <label>Jumlah Unit<input class="input" name="quantity" type="number" min="1" step="1" required value="1"></label>
-        <label class="span-2">Keterangan / Lokasi Pekerjaan<textarea class="input" name="notes" rows="2" placeholder="Contoh: kabinet bawah area kompor"></textarea></label>
+        <label>Harga jual per satuan (Rp)<input class="input" name="unit_price" type="number" min="0" step="1"></label><label>Estimasi modal item (Rp total)<input class="input" name="estimated_cost" type="number" min="0" step="1"></label><label class="span-2">Spesifikasi material<input class="input" name="material_spec" maxlength="250" placeholder="Multiplek, HMR, HPL, aksesoris"></label><label class="span-2">Keterangan / Lokasi Pekerjaan<textarea class="input" name="notes" rows="2" placeholder="Contoh: kabinet bawah area kompor"></textarea></label>
       </div>
       <div id="workVolumePreview" class="notice"></div>
       <div class="modal-actions"><button class="btn ghost" type="button" data-close="workItemDialog">Batal</button><button class="btn primary" type="submit">Simpan Rincian</button></div>
@@ -168,6 +170,7 @@
   <script src="config.js"></script>
   <script src="features.js"></script>
   <script src="dashboard-analytics.js"></script>
+  <script src="operations.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
