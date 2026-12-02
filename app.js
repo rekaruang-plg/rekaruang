@@ -166,6 +166,7 @@ function renderDashboard(){
   $('#dashboardProfitShares').innerHTML=dashboardMetricBreakdown('Fransen',f.recipients.Fransen,'Bagi hasil tercatat')+dashboardMetricBreakdown('Malian',f.recipients.Malian,'Bagi hasil tercatat')+(f.recipients.Lainnya!==0?dashboardMetricBreakdown('Penerima Lain',f.recipients.Lainnya,'Riwayat bagi hasil sebelumnya'):'')+dashboardMetricBreakdown('Total Bagi Hasil',f.distributed,'Seluruh penerima');
   const otherExpense=f.expense-f.by.Bahan-f.by.Jasa-f.by.Design;
   $('#dashboardCashBreakdown').innerHTML=dashboardMetricBreakdown('Bahan',f.by.Bahan)+dashboardMetricBreakdown('Jasa',f.by.Jasa)+dashboardMetricBreakdown('Design',f.by.Design)+(otherExpense!==0?dashboardMetricBreakdown('Pengeluaran Lain',otherExpense):'')+(!all?dashboardMetricBreakdown('Saldo Awal Periode',f.opening,'Kas sebelum periode'):'')+dashboardMetricBreakdown(all?'Kas Bersih Tercatat':'Arus Kas Bersih Periode',f.cash,'Pemasukan − pengeluaran − bagi hasil');
+  renderDashboardAnalytics(period,f);
   const active=f.selected.filter(x=>!['Selesai','Hold'].includes(x.status));
   $('#activeProjectsHeading').textContent=all?'Proyek Aktif ('+active.length+')':'Proyek Periode ('+f.selected.length+') • Aktif '+active.length;
   const recent=all?active.slice(0,6):f.selected;
