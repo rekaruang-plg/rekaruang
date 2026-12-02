@@ -12,7 +12,7 @@ function rrDecodeNotes(raw){
 }
 function rrEncodeNotes(text,meta){
   const plain=String(text??'');
-  return meta.workItems.length||meta.profitDistributions.length||meta.close
+  return meta.workItems.length||meta.profitDistributions.length||meta.close||meta.operations
     ?plain+RR_META_MARKER+JSON.stringify(meta):plain||null;
 }
 function rrHydrateProjects(projects){
@@ -124,8 +124,8 @@ function renderWorkItemsPane(id){
     ...(linear>0?[`<div><span>${pricing.mixed?'Rasio nilai kontrak / meter lari':'Harga rata-rata per meter lari'}</span><strong>${volumeRate(pricing.perLinear,'m lari')}</strong><small>${money(pricing.value)} ÷ ${volumeNumber(linear)} m lari</small></div>`]:[])
   ].join('');
   const pricingPanel=`<h3>Harga rata-rata proyek berdasarkan volume</h3><div class="work-volume-summary">${priceRows}</div>${pricing.mixed?'<div class="notice warning">Proyek memiliki volume m² dan meter lari. Rasio di atas memakai seluruh nilai kontrak sebagai pembilang; bukan harga satuan aktual tiap pekerjaan. Kedua satuan tidak dijumlahkan. Untuk tarif aktual diperlukan pembagian nilai kontrak berdasarkan kelompok pekerjaan.</div>':!area&&!linear?'<div class="notice">Tambahkan rincian pekerjaan terlebih dahulu untuk menghitung harga rata-rata proyek.</div>':'<div class="notice">Harga rata-rata dihitung dari nilai kontrak proyek dibagi total volume tercatat. Belum tentu sama dengan harga jual masing-masing item.</div>'}`;
-  const body=list.map(x=>`<tr><td><strong>${esc(x.work_name)}</strong>${x.notes?`<div class="muted">${esc(x.notes)}</div>`:''}</td><td>${Number(x.length_cm).toLocaleString('id-ID')} cm</td><td>${x.height_cm==null?'-':Number(x.height_cm).toLocaleString('id-ID')+' cm'}</td><td>${x.width_cm==null?'-':Number(x.width_cm).toLocaleString('id-ID')+' cm'}</td><td>${x.quantity}</td><td><strong>${formatVolume(x)}</strong></td><td><button class="btn ghost small" data-action="edit-work-item" data-id="${id}" data-work-id="${x.id}">Edit</button> <button class="btn danger small" data-action="delete-work-item" data-work-id="${x.id}">Hapus</button></td></tr>`).join('');
-  return `<section class="tab-pane" data-pane="volume"><div class="detail-actions"><button class="btn primary small" data-action="add-work-item" data-id="${id}">+ Rincian Pekerjaan</button></div><div class="notice">Untuk kitchen set standar, volume = panjang × jumlah dalam meter lari. Kitchen set nonstandar dan pekerjaan lain = panjang × tinggi × jumlah dalam m². Lebar/kedalaman hanya dicatat, tidak dihitung.</div>${sums}${pricingPanel}<div class="table-wrap"><table><thead><tr><th>Pekerjaan</th><th>Panjang</th><th>Tinggi</th><th>Lebar</th><th>Unit</th><th>Volume</th><th>Aksi</th></tr></thead><tbody>${body||'<tr><td colspan="7">Belum ada rincian pekerjaan.</td></tr>'}</tbody></table></div></section>`;
+  const body=list.map(x=>`<tr><td><strong>${esc(x.work_name)}</strong>${x.notes?`<div class="muted">${esc(x.notes)}</div>`:''}</td><td>${Number(x.length_cm).toLocaleString('id-ID')} cm</td><td>${x.height_cm==null?'-':Number(x.height_cm).toLocaleString('id-ID')+' cm'}</td><td>${x.width_cm==null?'-':Number(x.width_cm).toLocaleString('id-ID')+' cm'}</td><td>${x.quantity}</td><td><strong>${formatVolume(x)}</strong></td><td>${x.unit_price==null?'—':money(x.unit_price)}</td><td>${x.unit_price==null?'—':money(Math.round(calculatedVolume(x)*Number(x.unit_price)))}</td><td>${x.estimated_cost==null?'—':money(x.estimated_cost)}</td><td>${x.unit_price==null||x.estimated_cost==null?'—':money(Math.round(calculatedVolume(x)*Number(x.unit_price))-Number(x.estimated_cost))}</td><td><button class="btn ghost small" data-action="edit-work-item" data-id="${id}" data-work-id="${x.id}">Edit</button> <button class="btn danger small" data-action="delete-work-item" data-work-id="${x.id}">Hapus</button></td></tr>`).join('');
+  return `<section class="tab-pane" data-pane="volume"><div class="detail-actions"><button class="btn primary small" data-action="add-work-item" data-id="${id}">+ Rincian Pekerjaan</button></div><div class="notice">Untuk kitchen set standar, volume = panjang × jumlah dalam meter lari. Kitchen set nonstandar dan pekerjaan lain = panjang × tinggi × jumlah dalam m². Lebar/kedalaman hanya dicatat, tidak dihitung.</div>${sums}${pricingPanel}<div class="table-wrap"><table><thead><tr><th>Pekerjaan</th><th>Panjang</th><th>Tinggi</th><th>Lebar</th><th>Unit</th><th>Volume</th><th>Harga/satuan</th><th>Subtotal</th><th>Modal estimasi</th><th>Profit estimasi</th><th>Aksi</th></tr></thead><tbody>${body||'<tr><td colspan="11">Belum ada rincian pekerjaan.</td></tr>'}</tbody></table></div></section>`;
 }
 
 function updateVolumePreview(){
@@ -167,6 +167,8 @@ async function submitWorkItem(e){
   fd.measurement_mode=isKitchen?fd.measurement_mode:'area';
   fd.length_cm=Number(fd.length_cm);fd.quantity=Number(fd.quantity);fd.height_cm=fd.measurement_mode==='kitchen_standard'?null:Number(fd.height_cm);fd.width_cm=fd.width_cm===''?null:Number(fd.width_cm);
   fd.notes=fd.notes?.trim()||null;
+  fd.material_spec=String(fd.material_spec||'').trim()||null;
+  for(const k of ['unit_price','estimated_cost']){fd[k]=fd[k]===''?null:Number(fd[k]);if(fd[k]!==null&&(!Number.isSafeInteger(fd[k])||fd[k]<0))return alert('Harga dan modal harus rupiah bulat nonnegatif.')}
   if(!Number.isFinite(fd.length_cm)||fd.length_cm<=0||!Number.isInteger(fd.quantity)||fd.quantity<=0||fd.measurement_mode==='area'&&(!Number.isFinite(fd.height_cm)||fd.height_cm<=0)){alert('Periksa panjang, tinggi, dan jumlah unit.');return}
   if(fd.width_cm!==null&&(!Number.isFinite(fd.width_cm)||fd.width_cm<0)){alert('Lebar/kedalaman tidak valid.');return}
   const btn=form.querySelector('[type=submit]');btn.disabled=true;
