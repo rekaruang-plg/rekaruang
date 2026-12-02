@@ -15,3 +15,14 @@
 .summary-card strong{overflow-wrap:anywhere}
 
 .transaction-actions{display:flex;gap:6px;align-items:center;white-space:nowrap}.transaction-actions .btn{flex-shrink:0}
+
+/* Dashboard: six financial metrics, with current cash separated visually. */
+#metricCards{grid-template-columns:repeat(3,minmax(0,1fr))}
+#metricCards .metric-card{min-width:0}
+#metricCards .metric-card strong{font-size:clamp(18px,2vw,26px);overflow-wrap:anywhere}
+.metric-card.cash-current{border-color:#b6d8c9;background:#f0f8f4}
+.metric-card.cash-current strong{color:#0f5b4d}
+.metric-card.cash-negative{border-color:#efc4c4;background:#fff5f5}
+.metric-card.cash-negative strong{color:#a92e2e}
+@media(max-width:1150px){#metricCards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:380px){#metricCards{grid-template-columns:1fr}}
