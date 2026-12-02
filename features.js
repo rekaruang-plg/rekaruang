@@ -207,13 +207,19 @@ function renderProfitDistributionOverview(){
   document.querySelector('#profitDistributionOverview').innerHTML=sum+`<div class="table-wrap"><table><thead><tr><th>Proyek</th><th>Tanggal Tutup</th><th>Laba Final</th><th>Dibagikan</th><th>Saldo Laba</th><th></th></tr></thead><tbody>${rows||'<tr><td colspan="6">Belum ada proyek yang ditutup keuangannya.</td></tr>'}</tbody></table></div>`;
 }
 
+function fixedProfitSplit(profit){
+  const n=Number(profit);
+  if(!Number.isSafeInteger(n)||n<2)throw Error('Laba final harus berupa rupiah bulat dan minimal Rp2 untuk pembagian dua penerima.');
+  return [{recipient_name:'Fransen',share_percent:50,amount:Math.ceil(n/2)},{recipient_name:'Malian',share_percent:50,amount:Math.floor(n/2)}];
+}
+
 function renderProfitSharePane(id){
   const p=projectById(id),f=financials(id),list=state.profitDistributions.filter(x=>x.project_id===id);
   const closed=!!p.finance_closed_at,ready=p.status==='Selesai'&&f.receivable===0;
   const rows=list.map(x=>`<tr><td>${dateID(x.paid_date)}</td><td>${esc(x.recipient_name)}</td><td>${x.share_percent==null?'-':Number(x.share_percent).toLocaleString('id-ID',{maximumFractionDigits:2})+'%'}</td><td>${money(x.amount)}</td><td>${esc(x.notes||'-')}</td></tr>`).join('');
   const intro=closed?`<div class="notice"><strong>Keuangan ditutup pada ${dateID(p.finance_closed_at?.slice(0,10))}.</strong> Penambahan transaksi operasional dinonaktifkan pada aplikasi ini. Bagi hasil dicatat terpisah agar tidak mengurangi laba proyek dua kali.</div><div class="work-volume-summary"><div><span>Pemasukan Final</span><strong>${money(p.finance_close_income)}</strong></div><div><span>Biaya Final</span><strong>${money(p.finance_close_expense)}</strong></div><div><span>Laba Final</span><strong>${money(p.finance_close_profit)}</strong></div><div><span>Sudah Dibagikan</span><strong>${money(profitShareTotal(id))}</strong></div><div><span>Sisa Laba</span><strong>${money(profitShareRemaining(id))}</strong></div></div>`:`<div class="notice warning">Bagi hasil dibuka setelah proyek berstatus Selesai, seluruh tagihan lunas, dan semua biaya telah dicatat. Setelah ditutup, transaksi baru diblokir di aplikasi. Pastikan semua tim menggunakan versi terbaru.</div><div class="work-volume-summary"><div><span>Margin Saat Ini</span><strong>${money(f.margin)}</strong></div><div><span>Tagihan Tersisa</span><strong>${money(f.receivable)}</strong></div></div>`;
   const changed=closed&&!rrFinanceMatches(p._rrMeta.close,p,f);
-  const action=p._rrInvalid?'<span class="pill warn">Data internal tidak terbaca</span>':changed?'<span class="pill warn">Keuangan berubah setelah tutup; pembagian diblokir. Periksa transaksi.</span>':closed?(profitShareRemaining(id)>0?`<button class="btn primary small" data-action="new-profit-share" data-id="${id}">+ Catat Bagi Hasil</button>`:'<span class="pill done">Seluruh laba sudah dibagikan / tidak ada laba</span>'):(ready?`<button class="btn primary small" data-action="close-finance" data-id="${id}">Tutup Keuangan & Tetapkan Laba</button>`:'<span class="muted">Selesaikan proyek dan pelunasan terlebih dahulu.</span>');
+  const action=p._rrInvalid?'<span class="pill warn">Data internal tidak terbaca</span>':changed?'<span class="pill warn">Keuangan berubah setelah tutup; pembagian diblokir. Periksa transaksi.</span>':closed?(list.length?(profitShareRemaining(id)>0?'<span class="pill warn">Ada riwayat pembagian sebelumnya. Pembagian otomatis diblokir untuk mencegah pembayaran ganda.</span>':'<span class="pill done">Seluruh laba sudah dibagikan</span>'):Number.isSafeInteger(Number(p.finance_close_profit))&&Number(p.finance_close_profit)>=2?`<button class="btn primary small" data-action="new-profit-share" data-id="${id}">Bagi Hasil 50:50</button>`:'<span class="pill done">Tidak ada laba yang dapat dibagi dua</span>'):(ready?`<button class="btn primary small" data-action="close-finance" data-id="${id}">Tutup Keuangan & Tetapkan Laba</button>`:'<span class="muted">Selesaikan proyek dan pelunasan terlebih dahulu.</span>');
   return `<section class="tab-pane" data-pane="profit"><div class="detail-actions">${action}</div>${intro}<h3>Riwayat Pembagian</h3><div class="table-wrap"><table><thead><tr><th>Tanggal</th><th>Penerima</th><th>Persentase</th><th>Nominal</th><th>Keterangan</th></tr></thead><tbody>${rows||'<tr><td colspan="5">Belum ada pembagian keuntungan.</td></tr>'}</tbody></table></div></section>`;
 }
 
@@ -231,41 +237,42 @@ async function closeProjectFinance(id){
   }catch(err){alert('Gagal tutup keuangan: '+err.message)}
 }
 
+let profitSharePreview=null;
+let profitShareSaving=false;
 function openProfitShareDialog(id){
-  const p=projectById(id);if(!p?.finance_closed_at||profitShareRemaining(id)<=0)return alert('Belum ada laba yang bisa dibagikan.');
-  const form=document.querySelector('#profitShareForm');form.reset();form.elements.project_id.value=id;form.elements.paid_date.value=today();
-  document.querySelector('#profitShareNotice').textContent=`Laba final ${money(p.finance_close_profit)} • Sudah dibagikan ${money(profitShareTotal(id))} • Maksimum tersedia ${money(profitShareRemaining(id))}.`;
-  document.querySelector('#profitShareDialog').showModal();
-}
-
-function updateProfitSharePercent(){
-  const f=document.querySelector('#profitShareForm'),p=projectById(f.elements.project_id.value),profit=Number(p?.finance_close_profit||0),amount=Number(f.elements.amount.value||0);
-  f.elements.share_percent.value=profit>0&&amount>0?Math.min(100,Math.round(amount/profit*10000)/100):'';
-}
-function updateProfitShareAmount(){
-  const f=document.querySelector('#profitShareForm'),percent=Number(f.elements.share_percent.value);
-  const p=projectById(f.elements.project_id.value);
-  if(!p||!f.elements.share_percent.value)return;
-  f.elements.amount.value=Math.round(Number(p.finance_close_profit||0)*percent/100)||'';
-}
-
-async function submitProfitShare(e){
-  e.preventDefault();const form=e.currentTarget,fd=Object.fromEntries(new FormData(form).entries());
-  fd.recipient_name=fd.recipient_name.trim();fd.notes=fd.notes.trim()||null;fd.amount=Number(fd.amount);fd.share_percent=fd.share_percent===''?null:Number(fd.share_percent);
-  if(!fd.recipient_name||!Number.isSafeInteger(fd.amount)||fd.amount<=0||fd.amount>profitShareRemaining(fd.project_id)){alert('Nominal tidak valid atau melebihi sisa laba.');return}
-  if(fd.share_percent!==null&&(!Number.isFinite(fd.share_percent)||fd.share_percent<=0||fd.share_percent>100)){alert('Persentase tidak valid.');return}
-  const btn=form.querySelector('[type=submit]');btn.disabled=true;
   try{
-    await rrWriteProject(fd.project_id,async(meta,row)=>{
+    const p=projectById(id),f=financials(id);
+    if(!p?.finance_closed_at||p._rrInvalid||!rrFinanceMatches(p._rrMeta.close,p,f))throw Error('Keuangan belum ditutup atau berubah setelah ditutup.');
+    if(state.profitDistributions.some(x=>x.project_id===id))throw Error('Sudah ada riwayat bagi hasil. Pembagian otomatis tidak dapat diulang.');
+    const split=fixedProfitSplit(p.finance_close_profit);
+    const form=document.querySelector('#profitShareForm');form.reset();form.elements.project_id.value=id;form.elements.paid_date.value=today();
+    profitSharePreview={id,raw:p._rrRawNotes,profit:Number(p.finance_close_profit)};
+    document.querySelector('#profitShareNotice').textContent='Laba final '+money(p.finance_close_profit)+' • Pembagian tetap 50:50. Kedua penerima dicatat sekaligus.';
+    document.querySelector('#profitShareFransen').textContent=money(split[0].amount);
+    document.querySelector('#profitShareMalian').textContent=money(split[1].amount);
+    document.querySelector('#profitShareRounding').textContent=split[0].amount!==split[1].amount?'Laba bernilai rupiah ganjil: selisih Rp1 dialokasikan kepada Fransen agar total tepat sama dengan laba.':'';
+    document.querySelector('#profitShareDialog').showModal();
+  }catch(err){alert(err.message)}
+}
+async function submitProfitShare(e){
+  e.preventDefault();if(profitShareSaving)return;
+  const form=e.currentTarget,fd=Object.fromEntries(new FormData(form).entries()),preview=profitSharePreview;
+  if(!preview||preview.id!==fd.project_id||!fd.paid_date)return alert('Buka ulang rincian bagi hasil dan isi tanggal pembagian.');
+  const btn=form.querySelector('[type=submit]');
+  profitShareSaving=true;btn.disabled=true;
+  try{
+    await rrWriteProject(preview.id,async(meta,row)=>{
       const live=await rrLiveFinancials(row);
-      if(!rrFinanceMatches(meta.close,row,live))throw Error('Keuangan berubah atau belum ditutup. Pembagian diblokir.');
-      const paid=meta.profitDistributions.reduce((sum,x)=>sum+Number(x.amount||0),0);
-      if(fd.amount>meta.close.profit-paid)throw Error('Nominal melebihi saldo laba tersedia.');
-      const item={...fd,id:rrId(),share_percent:Math.round(fd.amount/meta.close.profit*10000)/100,created_by:session.user.id,created_at:new Date().toISOString()};
-      return {meta:{...meta,profitDistributions:[...meta.profitDistributions,item]}};
-    },projectById(fd.project_id)?._rrRawNotes);
-    document.querySelector('#profitShareDialog').close();await refresh();toast('Bagi hasil tercatat');
-  }catch(err){alert('Gagal mencatat bagi hasil: '+err.message)}finally{btn.disabled=false}
+      if(!rrFinanceMatches(meta.close,row,live)||Number(meta.close.profit)!==preview.profit)throw Error('Keuangan berubah atau belum ditutup. Buka ulang rincian pembagian.');
+      if(meta.profitDistributions.length)throw Error('Pembagian sebelumnya sudah tercatat. Tidak dapat mencatat pembagian ganda.');
+      const createdAt=new Date().toISOString(),batchId=rrId();
+      const items=fixedProfitSplit(meta.close.profit).map(x=>({...x,id:rrId(),project_id:preview.id,paid_date:fd.paid_date,notes:String(fd.notes||'').trim()||null,created_by:session.user.id,created_at:createdAt,batch_id:batchId}));
+      return {meta:{...meta,profitDistributions:items}};
+    },preview.raw);
+    document.querySelector('#profitShareDialog').close();profitSharePreview=null;
+    try{await refresh();toast('Bagi hasil Fransen dan Malian tercatat')}catch{alert('Bagi hasil tersimpan, tetapi data gagal dimuat ulang. Refresh halaman sebelum melakukan pembagian lagi.')}
+  }catch(err){alert('Gagal mencatat bagi hasil: '+err.message)}
+  finally{profitShareSaving=false;btn.disabled=false}
 }
 
 document.querySelector('#workItemType').addEventListener('change',updateVolumePreview);
@@ -274,6 +281,4 @@ document.querySelectorAll('#workItemForm input').forEach(el=>{
   if(el.id!=='customWorkName')el.addEventListener('input',updateVolumePreview);
 });
 document.querySelector('#workItemForm').addEventListener('submit',submitWorkItem);
-document.querySelector('#profitSharePercent').addEventListener('input',updateProfitShareAmount);
-document.querySelector('#profitShareAmount').addEventListener('input',updateProfitSharePercent);
 document.querySelector('#profitShareForm').addEventListener('submit',submitProfitShare);
