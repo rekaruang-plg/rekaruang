@@ -36,3 +36,33 @@
 #recentProjects{max-height:520px;overflow-y:auto}
 @media(max-width:760px){.dashboard-filter{gap:10px}.dashboard-filter .btn{width:100%}}
 @media(max-width:380px){#dashboardProfitShares,#dashboardCashBreakdown{grid-template-columns:1fr}}
+
+/* Financial analytics: local, dependency-free and responsive. */
+.analytics-panel .panel-head p{max-width:850px;line-height:1.5}
+.analytics-heading{gap:16px;flex-wrap:wrap;align-items:flex-end}
+.analytics-sort{display:grid;gap:5px;font-size:12px;color:var(--muted);min-width:160px}
+.analytics-table{max-height:470px;overflow:auto}
+.analytics-table th{position:sticky;top:0;z-index:1;background:var(--panel)}
+.analytics-table td:not(:first-child){white-space:nowrap}
+.analytics-project-link{white-space:normal;text-align:left;line-height:1.4;font-weight:700}
+.analytics-client{display:block;font-size:11px;white-space:normal;margin-top:3px}
+.analytics-negative{color:#a92e2e;font-weight:700}
+.analytics-legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--muted);margin:8px 0 14px}
+.analytics-legend span{display:inline-flex;align-items:center;gap:6px}
+.analytics-legend span:before{content:'';display:block;width:10px;height:10px;border-radius:3px;background:var(--series)}
+.analytics-legend .income,.analytics-bar.income{--series:#207a66}
+.analytics-legend .expense,.analytics-bar.expense{--series:#b87940}
+.analytics-legend .profit,.analytics-bar.profit{--series:#5675a5}
+.analytics-chart-scroll{overflow-x:auto;padding:8px 0 10px;margin-bottom:10px}
+.analytics-chart{display:flex;align-items:flex-start;gap:10px;min-width:100%;width:max-content}
+.analytics-axis{position:relative;height:180px;min-width:100px;font-size:11px;color:var(--muted)}
+.analytics-axis span{position:absolute;right:0;white-space:nowrap;transform:translateY(-50%)}
+.analytics-axis span:first-child{top:0}
+.analytics-axis .axis-bottom{top:100%}
+.analytics-months{display:flex;flex:1;gap:12px;min-width:0}
+.analytics-month{width:85px;flex:1 0 85px;min-width:85px;text-align:center;font-size:11px;color:var(--muted)}
+.analytics-plot{position:relative;display:flex;justify-content:center;gap:5px;height:180px;background:linear-gradient(to bottom,transparent calc(var(--zero) - .5px),var(--line) calc(var(--zero) - .5px),var(--line) calc(var(--zero) + .5px),transparent calc(var(--zero) + .5px));border-top:1px dashed var(--line)}
+.analytics-bar-slot{position:relative;width:17px;height:100%}
+.analytics-bar{position:absolute;left:0;right:0;background:var(--series);border-radius:3px;min-height:0}
+.analytics-month>span{display:block;margin-top:8px;white-space:nowrap}
+@media(max-width:760px){.analytics-sort{width:100%}.analytics-axis{min-width:85px}.analytics-table{max-height:380px}}
