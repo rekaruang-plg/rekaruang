@@ -208,7 +208,7 @@ function rrOpsPrepareDocument(fd,p){
   if(fd.doc_type==='receipt'&&fd.receipt_tx_id){
     const t=state.transactions.find(x=>x.id===fd.receipt_tx_id&&x.project_id===p.id&&x.type==='income');
     if(!t||Number(t.amount)!==amount||t.tx_date!==fd.issued_date)throw Error('Nominal/tanggal kwitansi tidak cocok dengan transaksi terpilih. Pilih kembali transaksi.');
-    if(state.documents.some(d=>d.doc_type==='receipt'&&d.content?.receipt_tx_id===t.id)&&!confirm('Transaksi ini sudah memiliki kwitansi. Buat dokumen baru?'))throw Error('Pembuatan dibatalkan.');
+    if(state.documents.some(d=>d.doc_type==='receipt'&&d.content?.receipt_tx_id===t.id))throw Error('Transaksi ini sudah memiliki kwitansi. Gunakan dokumen sebelumnya.');
   }
   if(fd.doc_type==='proposal'&&fd.include_work_items==='yes')fd.work_items_snapshot=rrOpsProposalItems(p.id);
   delete fd.include_work_items;

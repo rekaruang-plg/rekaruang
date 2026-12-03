@@ -88,3 +88,12 @@
 #rrOpsPlanForm .table-wrap{margin-bottom:12px}
 @media(max-width:760px){.ops-filter-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ops-view-controls{display:grid;grid-template-columns:1fr 1fr}.ops-view-controls label{display:grid}.ops-view-controls select{width:100%}}
 @media(max-width:400px){.ops-filter-grid{grid-template-columns:1fr}}
+
+/* Action center and document consistency notices */
+.rr-attention{border:1px solid var(--line);border-radius:11px;margin:8px 0;background:#fafcfb;padding:12px}
+.rr-attention summary{display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;list-style:none}
+.rr-attention summary::before{content:'›';font-weight:800;color:var(--brand)}
+.rr-attention[open] summary::before{content:'⌄'}
+.rr-attention summary strong{flex:1;font-size:13px}.rr-attention .activity-row{margin-top:10px}.rr-attention .link-btn{text-align:left}
+.ops-doc-warning{display:block;color:var(--danger);font-weight:700;font-size:11px;margin-top:5px}
+#rrPriceForm,#rrCalcForm{margin-bottom:15px}
