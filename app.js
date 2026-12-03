@@ -169,6 +169,7 @@ function renderDashboard(){
   const otherExpense=f.expense-f.by.Bahan-f.by.Jasa-f.by.Design;
   $('#dashboardCashBreakdown').innerHTML=dashboardMetricBreakdown('Bahan',f.by.Bahan)+dashboardMetricBreakdown('Jasa',f.by.Jasa)+dashboardMetricBreakdown('Design',f.by.Design)+(otherExpense!==0?dashboardMetricBreakdown('Pengeluaran Lain',otherExpense):'')+(!all?dashboardMetricBreakdown('Saldo Awal Periode',f.opening,'Kas sebelum periode'):'')+dashboardMetricBreakdown(all?'Kas Bersih Tercatat':'Arus Kas Bersih Periode',f.cash,'Pemasukan − pengeluaran − bagi hasil');
   renderDashboardAnalytics(period,f);
+  rrAttentionRender();
   const active=f.selected.filter(x=>!['Selesai','Hold'].includes(x.status));
   $('#activeProjectsHeading').textContent=all?'Proyek Aktif ('+active.length+')':'Proyek Periode ('+f.selected.length+') • Aktif '+active.length;
   const recent=all?active.slice(0,6):f.selected;
@@ -227,10 +228,10 @@ function renderFinance(){
 }
 
 function renderDocuments(){
-  const list=rrOpsDocumentList();$('#documentsList').innerHTML=list.length?list.map(d=>`<div class="doc-row"><div><strong>${esc(d.doc_number)}</strong><span>${esc(docLabel(d.doc_type))} • ${esc(projectById(d.project_id)?.name||'-')} • ${dateID(d.issued_date)}</span></div><div class="detail-actions"><button class="btn ghost small" data-action="reprint-doc" data-id="${d.id}">Preview</button><button class="btn primary small" data-action="download-doc" data-id="${d.id}">Download PDF</button>${rrOpsDocumentActions(d)}</div></div>`).join(''):empty('Belum ada dokumen tersimpan.');
+  const list=rrOpsDocumentList();$('#documentsList').innerHTML=list.length?list.map(d=>`<div class="doc-row"><div><strong>${esc(d.doc_number)}</strong><span>${esc(docLabel(d.doc_type))} • ${esc(projectById(d.project_id)?.name||'-')} • ${dateID(d.issued_date)}</span></div><div class="detail-actions"><button class="btn ghost small" data-action="reprint-doc" data-id="${d.id}">Preview</button><button class="btn primary small" data-action="download-doc" data-id="${d.id}">Download PDF</button>${rrOpsDocumentActions(d)}</div>${rrDocumentNotice(d)}</div>`).join(''):empty('Belum ada dokumen tersimpan.');
 }
 function populateDocProjects(){$('#docProjectSelect').innerHTML='<option value="">Pilih proyek...</option>'+state.projects.map(p=>`<option value="${p.id}">${esc(p.project_code||'')} — ${esc(p.name)}</option>`).join('')}
-function renderSettings(){const f=$('#settingsForm');Object.entries(state.settings||{}).forEach(([k,v])=>{if(f.elements[k])f.elements[k].value=v||''});rrOpsRenderDefaults()}
+function renderSettings(){const f=$('#settingsForm');Object.entries(state.settings||{}).forEach(([k,v])=>{if(f.elements[k])f.elements[k].value=v||''});rrOpsRenderDefaults();rrRevisionSettings()}
 
 let rrProjectEditRaw;
 function openProjectForm(id=null){
@@ -341,6 +342,7 @@ $('#transactionForm').onsubmit=async e=>{
     const payload=transactionPayload(fd);
     await rrRequireOpen(projectId);
     if(old){
+      await rrGuardLinkedReceipt(old.id);
       const {data,error}=await matchTransactionSnapshot(db.from('transactions').update(payload).eq('id',old.id),old).select('id');
       if(error)throw error;
       if(!data?.length)throw Error('Transaksi berubah, sudah dihapus, atau izin edit tidak tersedia. Muat ulang data.');
@@ -363,6 +365,7 @@ async function deleteTransaction(id){
   deletingTransactions.add(id);
   try{
     await rrRequireOpen(tx.project_id);
+    await rrGuardLinkedReceipt(tx.id);
     const {data,error}=await matchTransactionSnapshot(db.from('transactions').delete().eq('id',id),tx).select('id');
     if(error)throw error;
     if(!data?.length)throw Error('Transaksi berubah, sudah dihapus, atau izin hapus tidak tersedia. Muat ulang data.');
@@ -476,7 +479,29 @@ async function openDocBuilder(id,type){
   $('#docFormFields').innerHTML=html;rrOpsEnhanceDocForm(p,type);$('#docDialog').showModal();
 }
 $('#openDocBuilderBtn').onclick=()=>{const id=$('#docProjectSelect').value;if(!id)return alert('Pilih proyek terlebih dahulu.');openDocBuilder(id,$('#docTypeSelect').value)};
-$('#docForm').onsubmit=async e=>{e.preventDefault();const mode=e.submitter?.dataset.docMode||'preview';const popup=mode==='preview'?window.open('','_blank'):null;const fd=Object.fromEntries(new FormData(e.currentTarget).entries());const p=projectById(fd.project_id);try{rrOpsPrepareDocument(fd,p);const {data:num,error:numErr}=await db.rpc('next_document_number',{p_type:fd.doc_type});if(numErr)throw numErr;fd.amount=Number(fd.amount||0);const payload={project_id:p.id,doc_type:fd.doc_type,doc_number:num,issued_date:fd.issued_date,amount:fd.amount,content:fd,created_by:session.user.id};const {data:doc,error}=await db.from('documents').insert(payload).select().single();if(error)throw error;if(mode==='download')await downloadDocObject(p,doc);else renderPrintableDoc(p,doc,popup);$('#docDialog').close();await refresh();toast(mode==='download'?'Dokumen tersimpan & PDF didownload':'Dokumen tersimpan')}catch(err){popup?.close();alert('Gagal membuat dokumen: '+err.message)}};
+let rrDocumentSaving=false;
+$('#docForm').onsubmit=async e=>{
+  e.preventDefault();if(rrDocumentSaving)return;
+  const form=e.currentTarget,mode=e.submitter?.dataset.docMode||'preview',buttons=[...form.querySelectorAll('[type=submit]')];
+  rrDocumentSaving=true;buttons.forEach(b=>b.disabled=true);
+  const popup=mode==='preview'?window.open('','_blank'):null;
+  let saved=null;
+  try{
+    if(mode==='preview'&&!popup)throw Error('Izinkan popup sebelum menyimpan dokumen.');
+    const fd=Object.fromEntries(new FormData(form).entries()),p=projectById(fd.project_id);
+    if(!p||!['invoice','receipt','proposal','spk'].includes(fd.doc_type)||!fd.issued_date)throw Error('Data dokumen tidak lengkap.');
+    rrOpsPrepareDocument(fd,p);await rrGuardDocument(fd,p);
+    fd.issued_snapshot=rrDocSnapshot(p,state.settings||{});
+    const {data:num,error:numErr}=await db.rpc('next_document_number',{p_type:fd.doc_type});if(numErr)throw numErr;
+    fd.amount=Number(fd.amount);
+    const {data:doc,error}=await db.from('documents').insert({project_id:p.id,doc_type:fd.doc_type,doc_number:num,issued_date:fd.issued_date,amount:fd.amount,content:fd,created_by:session.user.id}).select().single();if(error)throw error;
+    saved=doc;$('#docDialog').close();
+    if(mode==='download')await downloadDocObject(p,doc);else renderPrintableDoc(p,doc,popup);
+    await refresh();toast('Dokumen tersimpan');
+  }catch(err){popup?.close();if(saved){try{await refresh()}catch{}alert('Dokumen '+saved.doc_number+' sudah tersimpan. Preview, unduh, atau muat ulang gagal: '+err.message+'. Gunakan riwayat dokumen, jangan buat ulang.')}else alert('Gagal membuat dokumen: '+err.message)}
+  finally{rrDocumentSaving=false;buttons.forEach(b=>b.disabled=false)}
+};
+
 function reprintDoc(id){const d=state.documents.find(x=>x.id===id);if(!d)return;renderPrintableDoc(projectById(d.project_id),d,window.open('','_blank'))}
 async function downloadDoc(id){const d=state.documents.find(x=>x.id===id);if(!d)return;try{await downloadDocObject(projectById(d.project_id),d)}catch(err){alert('Gagal download PDF: '+err.message)}}
 function signatureBlock(role,name,signatureUrl='',stamp=false){
@@ -485,13 +510,14 @@ function signatureBlock(role,name,signatureUrl='',stamp=false){
 }
 function renderPrintableDoc(p,doc,w,options={}){
   if(!w)return alert('Popup diblokir browser. Izinkan popup untuk preview / PDF.');
+  const snapshot=doc.content?.issued_snapshot;const company=snapshot?.company||state.settings||{};if(snapshot?.project)p={...p,...snapshot.project};
   const d={...(doc.content||{}),number:doc.doc_number,issued_date:doc.issued_date,amount:doc.amount};let body='',displayTitle=docLabel(doc.doc_type).toUpperCase();
   const bankRows=[
-    state.settings.bank1&&`<tr><th>${esc(state.settings.bank1)}</th><td>${esc(state.settings.account1||'')}</td><td>a.n. ${esc(state.settings.account_name1||'')}</td></tr>`,
-    state.settings.bank2&&`<tr><th>${esc(state.settings.bank2)}</th><td>${esc(state.settings.account2||'')}</td><td>a.n. ${esc(state.settings.account_name2||'')}</td></tr>`
+    company.bank1&&`<tr><th>${esc(company.bank1)}</th><td>${esc(company.account1||'')}</td><td>a.n. ${esc(company.account_name1||'')}</td></tr>`,
+    company.bank2&&`<tr><th>${esc(company.bank2)}</th><td>${esc(company.account2||'')}</td><td>a.n. ${esc(company.account_name2||'')}</td></tr>`
   ].filter(Boolean).join('');
   if(doc.doc_type==='invoice'){
-    const term=(d.term||'Tagihan').trim(),ref=d.reference||latestDoc(p.id,'spk')?.doc_number||'-';
+    const term=(d.term||'Tagihan').trim(),ref=d.reference||(snapshot?'-':latestDoc(p.id,'spk')?.doc_number||'-');
     body=`
       <div class="section-title">TAGIHAN ${esc(term.toUpperCase())}</div>
       <table class="meta-table"><tbody>
@@ -508,7 +534,7 @@ function renderPrintableDoc(p,doc,w,options={}){
       ${bankRows?`<div class="content-heading accent">Pembayaran dapat dilakukan melalui:</div><table class="bank-table"><tbody>${bankRows}</tbody></table>`:''}
       <div class="document-note"><b>Catatan:</b> ${esc(d.notes||'Invoice ini merupakan tagihan sesuai termin pembayaran proyek. Mohon mengirimkan bukti pembayaran setelah transfer.')}</div>`;
   } else if(doc.doc_type==='receipt'){
-    const ref=d.reference||latestDoc(p.id,'spk')?.doc_number||'-',term=(d.term||'Pembayaran').trim();
+    const ref=d.reference||(snapshot?'-':latestDoc(p.id,'spk')?.doc_number||'-'),term=(d.term||'Pembayaran').trim();
     displayTitle='KWITANSI';
     body=`
       <div class="section-title">BUKTI PEMBAYARAN ${esc(term.toUpperCase())}</div>
@@ -525,7 +551,7 @@ function renderPrintableDoc(p,doc,w,options={}){
       <div class="receipt-total"><span>NILAI PEMBAYARAN</span><strong>${moneyCompact(doc.amount)}</strong></div>
       <div class="document-date">${dateID(doc.issued_date)}</div>
       <div class="signature-grid receipt-signatures">
-        ${signatureBlock('Reka Ruang',state.settings.pic||state.settings.business_name||'Reka Ruang','',true)}
+        ${signatureBlock('Reka Ruang',company.pic||company.business_name||'Reka Ruang','',true)}
         ${signatureBlock('Pembayar',d.received_from||p.client_name,'',false)}
       </div>
       <div class="document-note"><b>Catatan:</b> ${esc(d.notes||'Kwitansi ini digunakan sebagai bukti pembayaran setelah dana diterima.')}</div>`;
@@ -543,24 +569,24 @@ function renderPrintableDoc(p,doc,w,options={}){
       ${rrOpsProposalDetails(d)}<div class="content-heading">Syarat Pembayaran</div><div class="note-box">${esc(d.payment_terms||'-').replace(/\n/g,'<br>')}</div>
       <div class="content-heading">Catatan</div><div class="note-box">${esc(d.notes||'-').replace(/\n/g,'<br>')}</div>
       <div class="document-date">${dateID(doc.issued_date)}</div>
-      <div class="signature-grid">${signatureBlock('Client',p.client_name,'',false)}${signatureBlock('Reka Ruang',state.settings.pic||state.settings.business_name||'Reka Ruang','',true)}</div>`;
+      <div class="signature-grid">${signatureBlock('Client',p.client_name,'',false)}${signatureBlock('Reka Ruang',company.pic||company.business_name||'Reka Ruang','',true)}</div>`;
   } else {
     body=`
       <div class="section-title">PERJANJIAN PELAKSANAAN PEKERJAAN</div>
       <table class="meta-table"><tbody><tr><th>Nomor SPK</th><td><b>${esc(doc.doc_number)}</b></td></tr><tr><th>Tanggal</th><td>${dateID(doc.issued_date)}</td></tr><tr><th>Kode Proyek</th><td>${esc(p.project_code||'-')}</td></tr></tbody></table>
-      <p>Pada tanggal <b>${dateID(doc.issued_date)}</b>, telah disepakati pekerjaan antara <b>${esc(state.settings.business_name||'Reka Ruang')}</b> sebagai pelaksana dan <b>${esc(p.client_name)}</b> sebagai pemberi pekerjaan.</p>
+      <p>Pada tanggal <b>${dateID(doc.issued_date)}</b>, telah disepakati pekerjaan antara <b>${esc(company.business_name||'Reka Ruang')}</b> sebagai pelaksana dan <b>${esc(p.client_name)}</b> sebagai pemberi pekerjaan.</p>
       <table class="detail-table"><tbody><tr><th>Proyek</th><td>${esc(p.name)}</td></tr><tr><th>Lokasi</th><td>${esc(d.location||p.location||'-')}</td></tr><tr><th>Nilai Pekerjaan</th><td><b>${moneyCompact(doc.amount)}</b></td></tr></tbody></table>
       <div class="content-heading">1. Ruang Lingkup Pekerjaan</div><div class="note-box">${esc(d.scope||p.scope||'-').replace(/\n/g,'<br>')}</div>
       <div class="content-heading">2. Termin Pembayaran</div><div class="note-box">${esc(d.payment_terms||'-').replace(/\n/g,'<br>')}</div>
       <div class="content-heading">3. Waktu & Garansi</div><div class="note-box"><b>Durasi:</b> ${esc(d.duration||'-')}<br><b>Garansi:</b> ${esc(d.warranty||'-')}</div>
       <div class="content-heading">4. Ketentuan Tambahan</div><div class="note-box">${esc(d.notes||'-').replace(/\n/g,'<br>')}</div>
       <div class="document-date">${dateID(doc.issued_date)}</div>
-      <div class="signature-grid">${signatureBlock('Client',p.client_name,'',false)}${signatureBlock('Reka Ruang',state.settings.pic||state.settings.business_name||'Reka Ruang','',true)}</div>`;
+      <div class="signature-grid">${signatureBlock('Client',p.client_name,'',false)}${signatureBlock('Reka Ruang',company.pic||company.business_name||'Reka Ruang','',true)}</div>`;
   }
-  w.document.open();w.document.write(printShell(doc.doc_number,body,{displayTitle,footer:`REKA RUANG - ${displayTitle} - ${p.client_name}`,autoPrint:options.autoPrint!==false}));w.document.close();
+  w.document.open();w.document.write(printShell(doc.doc_number,body,{displayTitle,footer:`REKA RUANG - ${displayTitle} - ${p.client_name}`,autoPrint:options.autoPrint!==false,company}));w.document.close();
 }
 function printShell(title,body,meta={}){
-  const s=state.settings||{},logo=esc(logoAssetUrl()),displayTitle=esc(meta.displayTitle||'DOKUMEN'),footer=esc(meta.footer||`REKA RUANG - ${meta.displayTitle||'DOKUMEN'}`);
+  const s=meta.company||state.settings||{},logo=esc(logoAssetUrl()),displayTitle=esc(meta.displayTitle||'DOKUMEN'),footer=esc(meta.footer||`REKA RUANG - ${meta.displayTitle||'DOKUMEN'}`);
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title||'Dokumen Reka Ruang')}</title><style>
   @page{size:A4;margin:13mm 15mm 17mm}*{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff;color:#282b2d}body{font-family:Georgia,'Times New Roman',serif;font-size:11.3px;line-height:1.45;-webkit-print-color-adjust:exact;print-color-adjust:exact}.page{min-height:260mm;position:relative;padding-bottom:14mm}.brand-header{display:grid;grid-template-columns:1fr 1fr;align-items:start;min-height:56mm;margin-bottom:7mm;position:relative}.brand-logo{display:flex;align-items:flex-start}.brand-logo img{width:61mm;height:43mm;object-fit:contain;object-position:left top}.brand-title{text-align:right;padding-top:2mm}.brand-title h1{font-family:Georgia,'Times New Roman',serif;font-size:26px;line-height:1;margin:0 0 7mm;font-weight:800;letter-spacing:.2px}.brand-title .subtitle{color:#b58d63;font-weight:700;font-size:10.5px;letter-spacing:.3px}.section-title{font-size:13.5px;color:#ad855f;font-weight:800;margin:0 0 5mm;text-transform:uppercase}.meta-table,.detail-table,.bank-table,.receipt-table,.line-table{width:100%;border-collapse:collapse;margin:0 0 6mm}.meta-table{width:66%;}.meta-table.short{width:66%}.meta-table th,.meta-table td,.detail-table th,.detail-table td,.bank-table th,.bank-table td{border:1px solid #d8d6d2;padding:3px 8px;vertical-align:top}.meta-table th,.detail-table th,.bank-table th{width:36%;text-align:left;background:#f3f0ed;color:#616161}.meta-table td{font-size:11px}.client-title{color:#ad855f;font-weight:800;font-size:12px;margin:2mm 0 1mm}.client-name{font-size:16px;font-weight:800;margin-bottom:5mm}.line-table th,.line-table td{border:1px solid #d8d6d2;padding:5px 8px;vertical-align:middle}.line-table thead th{background:#262a2c;color:#fff;font-weight:700}.line-table tfoot th{border-color:#b58d63}.line-table tfoot .total-label,.line-table tfoot .total-amount{background:#b58d63;color:#fff;font-size:13px}.center{text-align:center!important}.right{text-align:right!important}.muted-print{margin-top:2px;color:#5c5c5c}.terbilang{margin:7mm 0 4mm;font-size:11px}.content-heading{font-weight:800;font-size:12px;margin:5mm 0 2mm}.content-heading.accent{color:#ad855f}.bank-table{width:88%;margin-left:7%}.bank-table th{width:27%;color:#333}.bank-table td:nth-child(2){width:34%}.document-note{margin-top:3mm;color:#5a5a5a}.document-note b{color:#2d2d2d}.receipt-table{width:92%;margin:9mm auto 7mm}.receipt-table th,.receipt-table td{border:1px solid #d8d6d2;padding:4px 9px;vertical-align:top}.receipt-table th{width:25%;background:#b58d63;color:#fff;text-align:left}.receipt-total{width:90%;margin:0 auto 8mm;background:#25292b;color:#fff;display:flex;align-items:center;justify-content:space-between;padding:5px 28px;font-weight:800;font-size:13px}.receipt-total strong{font-size:20px}.content-heading+.note-box{margin-top:0}.note-box{border:1px solid #d8d6d2;padding:8px 10px;min-height:10mm;background:#fff}.agreement-text{margin-top:6mm}.detail-table th{width:25%;color:#333}.check-list{border:1px solid #d8d6d2}.check-row{display:grid;grid-template-columns:22px 1fr;gap:8px;align-items:start;padding:6px 8px;border-bottom:1px solid #e4e1dd}.check-row:last-child{border-bottom:0}.check-box{width:15px;height:15px;border:1.4px solid #333;display:inline-flex;align-items:center;justify-content:center;font-weight:800;line-height:1}.document-date{text-align:right;margin:9mm 2mm 3mm}.signature-grid{display:grid;grid-template-columns:1fr 1fr;gap:22mm;margin-top:3mm;text-align:center}.signature-party{position:relative;min-height:42mm}.sign-role{font-weight:700;margin-bottom:2mm}.sign-name-top{font-weight:800}.signature-area{height:25mm;position:relative;display:flex;align-items:center;justify-content:center}.signature-img{position:absolute;z-index:2;width:42mm;height:20mm;object-fit:contain}.company-stamp{position:absolute;z-index:3;width:39mm;height:22mm;border:2px solid rgba(173,133,95,.9);border-radius:50%;display:flex;align-items:center;justify-content:center;transform:rotate(-5deg);opacity:.86;background:rgba(255,255,255,.83)}.company-stamp:after{content:'REKA RUANG';position:absolute;bottom:1.5mm;font-family:Arial,sans-serif;font-size:6px;font-weight:900;letter-spacing:1px;color:#8f6d4f}.company-stamp img{width:31mm;height:15mm;object-fit:contain}.sign-line-name{display:inline-block;min-width:45mm;border-bottom:1px solid #666;padding:0 5px 2px}.receipt-signatures{margin-top:0}.print-signatures{margin-top:4mm}.doc-footer{position:fixed;left:0;right:0;bottom:4mm;text-align:center;font-size:8px;color:#777}.brand-contact{position:absolute;right:0;bottom:0;text-align:right;color:#777;font-family:Arial,sans-serif;font-size:7.5px;line-height:1.4}.brand-contact:empty{display:none}p{margin:0 0 4mm}b,strong{font-weight:800}@media screen{body{padding:12px}.page{max-width:210mm;margin:auto;box-shadow:0 0 0 1px #eee}}@media print{body{padding:0}.page{box-shadow:none}}
   </style></head><body><div class="page"><header class="brand-header"><div class="brand-logo"><img src="${logo}" alt="Reka Ruang"></div><div class="brand-title"><h1>${displayTitle}</h1><div class="subtitle">REKA RUANG - INTERIOR &amp; BUILD</div></div><div class="brand-contact">${esc(s.phone||'')}${s.email?'<br>'+esc(s.email):''}${s.address?'<br>'+esc(s.address):''}</div></header>${body}<div class="doc-footer">${footer}</div></div>${meta.autoPrint===false?'':`<script>window.addEventListener('load',()=>setTimeout(()=>window.print(),550));<\/script>`}</body></html>`;
@@ -630,6 +656,8 @@ document.addEventListener('click',async e=>{
   if(a.dataset.action==='new-doc')openDocBuilder(id,a.dataset.type);
   if(a.dataset.action==='reprint-doc')reprintDoc(id);
   if(a.dataset.action==='download-doc')downloadDoc(id);
+  if(a.dataset.action==='rr-price-edit')rrPriceEdit(Number(a.dataset.priceIndex));
+  if(a.dataset.action==='rr-price-remove')rrPriceRemove(Number(a.dataset.priceIndex));
   if(a.dataset.action==='ops-copy-doc')await rrOpsCopyDoc(id);
   if(a.dataset.action==='ops-message-doc')rrOpsMessageDoc(id);
   if(a.dataset.action==='ops-term-invoice')await rrOpsTermInvoice(id,Number(a.dataset.termIndex));
@@ -642,4 +670,5 @@ $('#rrFinanceReset').onclick=()=>{['rrFinanceQuery','rrFinanceProject','rrFinanc
 $('#rrFinanceExport').onclick=rrOpsExportFinance;$('#rrMonthlyExport').onclick=rrOpsExportMonthly;
 $('#rrDocSearch').oninput=renderDocuments;$('#rrDocType').onchange=renderDocuments;
 $('#rrBackupExport').onclick=rrOpsExportBackup;
+rrRevisionInit();
 init();
