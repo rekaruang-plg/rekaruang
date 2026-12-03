@@ -174,6 +174,7 @@ async function submitWorkItem(e){
   const btn=form.querySelector('[type=submit]');btn.disabled=true;
   try{
     await rrWriteProject(fd.project_id,(meta)=>{
+      if(meta.close)throw Error('Rincian pekerjaan terkunci setelah tutup keuangan.');
       const items=[...meta.workItems];
       const item={...fd,id:id||rrId()};
       if(id){const i=items.findIndex(x=>x.id===id);if(i<0)throw Error('Rincian tidak ditemukan. Muat ulang.');items[i]={...items[i],...item}}
@@ -187,7 +188,7 @@ async function submitWorkItem(e){
 async function deleteWorkItem(workId){
   const x=state.workItems.find(v=>v.id===workId);if(!x||!confirm(`Hapus rincian ${x.work_name}?`))return;
   try{
-    await rrWriteProject(x.project_id,meta=>({meta:{...meta,workItems:meta.workItems.filter(v=>v.id!==workId)}}),projectById(x.project_id)?._rrRawNotes);
+    await rrWriteProject(x.project_id,meta=>{if(meta.close)throw Error('Rincian pekerjaan terkunci setelah tutup keuangan.');return {meta:{...meta,workItems:meta.workItems.filter(v=>v.id!==workId)}}},projectById(x.project_id)?._rrRawNotes);
     await refresh();toast('Rincian pekerjaan dihapus');
   }catch(err){alert('Gagal menghapus: '+err.message)}
 }
