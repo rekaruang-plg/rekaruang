@@ -20,7 +20,7 @@ function rrPriceRender(){
   const root=$('#rrPriceList'),list=rrPriceLoad(),select=$('#rrCalcPreset'),old=select.value;
   root.innerHTML=list.map((x,i)=>'<tr><td>'+esc(x.name)+'</td><td>'+esc(x.unit)+'</td><td>'+money(x.rate)+'</td><td><button type="button" class="btn ghost small" data-action="rr-price-edit" data-price-index="'+i+'">Edit</button> <button type="button" class="btn danger small" data-action="rr-price-remove" data-price-index="'+i+'">Hapus</button></td></tr>').join('')||'<tr><td colspan="4">Belum ada harga.</td></tr>';
   select.innerHTML='<option value="">Harga manual</option>'+list.map((x,i)=>'<option value="'+i+'">'+esc(x.name+' • '+money(x.rate)+' / '+x.unit)+'</option>').join('');
-  if(old!==''&&list[Number(old)])select.value=old;
+  select.value='';$('#rrCalcForm').elements.unit.disabled=false;
 }
 function rrPriceEdit(index){
   const form=$('#rrPriceForm'),x=rrPriceLoad()[index];if(!x)return;
@@ -44,11 +44,12 @@ function rrCalcApply(){
   if(!project||project.finance_closed_at||project._rrInvalid)return alert('Pilih proyek yang masih terbuka.');
   try{
     const x=rrPriceCalc(f.elements.rate.value,f.elements.material.value,f.elements.edging.checked,f.elements.sheet.checked,f.elements.volume.value);
-    const preset=f.elements.preset.value===''?null:rrPriceLoad()[Number(f.elements.preset.value)];
+    const preset=f.elements.preset.value===''?null:rrPriceLoad()[Number(f.elements.preset.value)],unit=preset?.unit||f.elements.unit.value;
+    if(unit==='unit')return alert('Harga per unit hanya dapat dihitung di kalkulator. Rincian proyek saat ini mendukung m lari dan m².');
+    if(unit==='m lari'&&preset&&!isKitchenWork(preset.name))return alert('Rincian meter lari saat ini hanya mendukung Kitchen Set Atas/Bawah standar.');
     openWorkItemDialog(id);const w=$('#workItemForm');
     if(preset){if([...w.elements.work_name.options].some(o=>o.value===preset.name))w.elements.work_name.value=preset.name;else{w.elements.work_name.value='Pekerjaan Custom';w.elements.custom_work_name.value=preset.name}}
-    if(preset?.unit==='m lari'&&!isKitchenWork(w.elements.work_name.value)){alert('Item meter lari harus menggunakan jenis Kitchen Set standar. Periksa satuan sebelum menyimpan.')}
-    if(preset?.unit==='m²'&&isKitchenWork(w.elements.work_name.value))w.elements.measurement_mode.value='area';
+    if(unit==='m²')w.elements.measurement_mode.value='area';else w.elements.measurement_mode.value='kitchen_standard';
     w.elements.unit_price.value=x.unit;w.elements.material_spec.value=[f.elements.material.selectedOptions[0].textContent,f.elements.edging.checked?'Full edging':'',f.elements.sheet.checked?'Taco Sheet dalam':''].filter(Boolean).join(' • ');
     updateVolumePreview();
     toast('Harga disalin. Isi ukuran sebenarnya dan cek satuan sebelum simpan.');
@@ -119,7 +120,7 @@ function rrDocumentNotice(d){
 }
 function rrRevisionInit(){
   const form=$('#rrCalcForm');form.oninput=rrCalcRender;
-  $('#rrCalcPreset').onchange=()=>{const v=$('#rrCalcPreset').value,x=v===''?null:rrPriceLoad()[Number(v)];if(x)form.elements.rate.value=x.rate;rrCalcRender()};
+  $('#rrCalcPreset').onchange=()=>{const v=$('#rrCalcPreset').value,x=v===''?null:rrPriceLoad()[Number(v)];if(x){form.elements.rate.value=x.rate;form.elements.unit.value=x.unit}form.elements.unit.disabled=!!x;rrCalcRender()};
   $('#rrCalcApply').onclick=rrCalcApply;
   $('#rrPriceForm').onsubmit=e=>{e.preventDefault();rrPriceSave(e.currentTarget)};
   $('#rrPriceReset').onclick=()=>{$('#rrPriceForm').reset();$('#rrPriceForm').elements.index.value=''};
