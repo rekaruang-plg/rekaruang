@@ -1,6 +1,6 @@
 // Operational tools. Existing schema only. No changes to historical finance records.
 const RR_OPS_KEY='rr_ops_defaults_v1';
-const RR_BUDGET_CATS=['Bahan','Jasa','Design','Lainnya'];
+const RR_BUDGET_CATS=['Bahan','Jasa','Design',RR_ASSET_CATEGORY,'Lainnya'];
 function rrOpsDefaults(){
   const base={dp:50,progress:20,final:30,warranty:3,targetMargin:30,duration:14};
   try{return {...base,...JSON.parse(localStorage.getItem(RR_OPS_KEY)||'{}')}}catch{return base}
@@ -12,7 +12,7 @@ function rrOpsDateAdd(date,days){
 }
 function rrOpsPlan(p){
   const raw=p._rrMeta?.operations||{}, defaults=rrOpsDefaults();
-  return {budget:{Bahan:null,Jasa:null,Design:null,Lainnya:null,...raw.budget},deadline:raw.deadline??'',warranty:raw.warranty??defaults.warranty,terms:raw.terms||null};
+  return {budget:{Bahan:null,Jasa:null,Design:null,[RR_ASSET_CATEGORY]:null,Lainnya:null,...raw.budget},deadline:raw.deadline??'',warranty:raw.warranty??defaults.warranty,terms:raw.terms||null};
 }
 function rrOpsTermRows(value,terms,income){
   if(!terms)return [];
@@ -64,8 +64,8 @@ async function rrOpsSaveAddendum(form){
 }
 function rrOpsPlanPane(id){
   const p=projectById(id),plan=rrOpsPlan(p),f=financials(id),d=rrOpsDefaults(),terms=plan.terms||[{percent:d.dp,due:''},{percent:d.progress,due:''},{percent:d.final,due:''}];
-  const actual={...f.byCat,Lainnya:f.expense-Number(f.byCat.Bahan||0)-Number(f.byCat.Jasa||0)-Number(f.byCat.Design||0)};
-  const hasBudget=RR_BUDGET_CATS.some(k=>plan.budget[k]!=null),completeBudget=RR_BUDGET_CATS.every(k=>plan.budget[k]!=null);
+  const actual={...f.byCat,Lainnya:f.expense-Number(f.byCat.Bahan||0)-Number(f.byCat.Jasa||0)-Number(f.byCat.Design||0)-Number(f.byCat[RR_ASSET_CATEGORY]||0)};
+  const hasBudget=RR_BUDGET_CATS.some(k=>plan.budget[k]!=null),completeBudget=RR_BUDGET_CATS.every(k=>plan.budget[k]!=null||(k===RR_ASSET_CATEGORY&&!actual[k]));
   const budget=RR_BUDGET_CATS.reduce((sum,k)=>sum+Number(plan.budget[k]||0),0);
   const done=rrOpsCompletionDate(p),end=rrOpsWarrantyEnd(done,Number(plan.warranty)),todayWib=dashboardLocalDate();
   const locked=p._rrInvalid||p.finance_closed_at;
@@ -91,13 +91,13 @@ async function rrOpsSavePlan(form){
 function rrOpsFinanceLedger(){
   return [...state.transactions,...state.profitDistributions.map(x=>({...x,type:'distribution',tx_date:x.paid_date,description:x.recipient_name+(x.notes?' — '+x.notes:'')}))];
 }
-function rrOpsCategory(t){return t.type==='distribution'?'Bagi Hasil':t.type==='income'?(t.income_category||'-'):(t.expense_category||'-')}
+function rrOpsCategory(t){return t.type==='distribution'?'Bagi Hasil':t.type==='income'?(t.income_category||'-'):rrExpenseCategory(t)}
 function rrOpsFilteredLedger(rows,filters,projects){
   const names=new Map(projects.map(p=>[p.id,p]));
   const query=String(filters.query||'').trim().toLowerCase();
   return rows.filter(t=>{
     const p=names.get(t.project_id),date=String(t.tx_date||'');
-    return (!filters.project||t.project_id===filters.project)&&(!filters.type||t.type===filters.type)&&(!filters.category||rrOpsCategory(t)===filters.category)&&(!filters.from||date&&date>=filters.from)&&(!filters.to||date&&date<=filters.to)&&(!query||[t.description,t.amount,p?.name,p?.client_name,rrOpsCategory(t)].join(' ').toLowerCase().includes(query));
+    return (!filters.project||t.project_id===filters.project)&&(!filters.type||t.type===filters.type)&&(!filters.category||rrOpsCategory(t)===filters.category)&&(!filters.from||date&&date>=filters.from)&&(!filters.to||date&&date<=filters.to)&&(!query||[rrTransactionDescription(t),t.amount,p?.name,p?.client_name,rrOpsCategory(t)].join(' ').toLowerCase().includes(query));
   }).sort((a,b)=>String(b.tx_date||'').localeCompare(String(a.tx_date||''))||String(b.id||'').localeCompare(String(a.id||'')));
 }
 function rrOpsSetOptions(el,options,label){
@@ -114,13 +114,13 @@ function rrOpsDailyBalances(ledger){
 function rrOpsFinanceView(){
   const ledger=rrOpsFinanceLedger(),balances=rrOpsDailyBalances(ledger);
   rrOpsSetOptions($('#rrFinanceProject'),state.projects.map(p=>[p.id,p.name]),'Semua proyek');
-  rrOpsSetOptions($('#rrFinanceCategory'),[...new Set(ledger.map(rrOpsCategory))].sort().map(x=>[x,x]),'Semua kategori');
+  rrOpsSetOptions($('#rrFinanceCategory'),[...new Set([RR_ASSET_CATEGORY,...ledger.map(rrOpsCategory)])].sort().map(x=>[x,x]),'Semua kategori');
   const filters=rrOpsFinanceFilters();
   if(filters.from&&filters.to&&filters.from>filters.to){$('#rrFinanceInfo').textContent='Rentang tanggal tidak valid.';$('#allTransactionsBody').innerHTML='<tr><td colspan="8">Perbaiki rentang tanggal.</td></tr>';return}
   const list=rrOpsFilteredLedger(ledger,filters,state.projects);
   const income=list.filter(t=>t.type==='income').reduce((a,t)=>a+Number(t.amount||0),0),expense=list.filter(t=>t.type==='expense').reduce((a,t)=>a+Number(t.amount||0),0),shares=list.filter(t=>t.type==='distribution').reduce((a,t)=>a+Number(t.amount||0),0);
   $('#rrFinanceInfo').textContent=list.length+' transaksi • Masuk '+money(income)+' • Biaya '+money(expense)+' • Bagi hasil '+money(shares)+' • Arus bersih '+money(income-expense-shares)+'. Kartu di atas tetap total seluruh waktu.';
-  $('#allTransactionsBody').innerHTML=list.length?list.map(t=>'<tr><td>'+dateID(t.tx_date)+'</td><td>'+esc(projectById(t.project_id)?.name||'-')+'</td><td>'+({income:'Pemasukan',expense:'Pengeluaran',distribution:'Distribusi Laba'}[t.type]||esc(t.type))+'</td><td>'+esc(rrOpsCategory(t))+'</td><td>'+esc(t.description)+'</td><td class="'+(t.type==='income'?'money-in':'money-out')+'">'+(t.type==='income'?'+':'-')+' '+money(t.amount)+'</td><td>'+(balances.has(t.tx_date)?money(balances.get(t.tx_date)):'—')+'</td><td>'+transactionActions(t)+'</td></tr>').join(''):'<tr><td colspan="8">Tidak ada transaksi sesuai filter.</td></tr>';
+  $('#allTransactionsBody').innerHTML=list.length?list.map(t=>'<tr><td>'+dateID(t.tx_date)+'</td><td>'+esc(projectById(t.project_id)?.name||'-')+'</td><td>'+({income:'Pemasukan',expense:'Pengeluaran',distribution:'Distribusi Laba'}[t.type]||esc(t.type))+'</td><td>'+esc(rrOpsCategory(t))+'</td><td>'+esc(rrTransactionDescription(t))+'</td><td class="'+(t.type==='income'?'money-in':'money-out')+'">'+(t.type==='income'?'+':'-')+' '+money(t.amount)+'</td><td>'+(balances.has(t.tx_date)?money(balances.get(t.tx_date)):'—')+'</td><td>'+transactionActions(t)+'</td></tr>').join(''):'<tr><td colspan="8">Tidak ada transaksi sesuai filter.</td></tr>';
 }
 function rrOpsCsvCell(value){
   let text=String(value??'');if(typeof value!=='number'&&/^[\s]*[=+\-@]/.test(text))text="'"+text;
@@ -132,7 +132,7 @@ function rrOpsDownload(name,text,type){
 function rrOpsExportFinance(){
   const f=rrOpsFinanceFilters();if(f.from&&f.to&&f.from>f.to)return alert('Rentang tanggal tidak valid.');
   const ledger=rrOpsFinanceLedger(),rows=rrOpsFilteredLedger(ledger,f,state.projects),balances=rrOpsDailyBalances(ledger);
-  const data=[['Tanggal','Proyek','Client','Jenis','Kategori','Keterangan','Pemasukan','Pengeluaran','Bagi Hasil','Saldo Akhir Hari (semua proyek)'],...rows.map(t=>[t.tx_date,projectById(t.project_id)?.name,projectById(t.project_id)?.client_name,t.type,rrOpsCategory(t),t.description,t.type==='income'?Number(t.amount):0,t.type==='expense'?Number(t.amount):0,t.type==='distribution'?Number(t.amount):0,balances.get(t.tx_date)??''])];
+  const data=[['Tanggal','Proyek','Client','Jenis','Kategori','Keterangan','Pemasukan','Pengeluaran','Bagi Hasil','Saldo Akhir Hari (semua proyek)'],...rows.map(t=>[t.tx_date,projectById(t.project_id)?.name,projectById(t.project_id)?.client_name,t.type,rrOpsCategory(t),rrTransactionDescription(t),t.type==='income'?Number(t.amount):0,t.type==='expense'?Number(t.amount):0,t.type==='distribution'?Number(t.amount):0,balances.get(t.tx_date)??''])];
   rrOpsDownload('Reka-Ruang-Transaksi-'+dashboardLocalDate()+'.csv','\uFEFF'+data.map(r=>r.map(rrOpsCsvCell).join(';')).join('\r\n'),'text/csv;charset=utf-8');
 }
 function rrOpsRenderKanban(list){
@@ -224,6 +224,6 @@ function rrOpsExportMonthly(){
   const selected=rrOpsFilteredLedger(rrOpsFinanceLedger(),f,state.projects);
   const tx=selected.filter(t=>t.type!=='distribution'),shares=selected.filter(t=>t.type==='distribution').map(t=>({...t,paid_date:t.tx_date}));
   const months=dashboardMonths(tx,shares,{mode:'all'});
-  const data=[['Bulan','Pemasukan','Biaya Operasional','Selisih sebelum Bagi Hasil','Fransen','Malian','Penerima Lain','Total Bagi Hasil','Arus Kas Bersih'],...months.map(m=>[m.month,m.income,m.expense,m.profit,m.Fransen,m.Malian,m.Lainnya,m.total,m.profit-m.total])];
+  const data=[['Bulan','Pemasukan','Total Biaya Proyek (termasuk aset)','Aset Reka Ruang (bagian dari total biaya)','Selisih sebelum Bagi Hasil','Fransen','Malian','Penerima Lain','Total Bagi Hasil','Arus Kas Bersih'],...months.map(m=>[m.month,m.income,m.expense,m.assets,m.profit,m.Fransen,m.Malian,m.Lainnya,m.total,m.profit-m.total])];
   rrOpsDownload('Reka-Ruang-Rekap-Bulanan-'+dashboardLocalDate()+'.csv','\uFEFF'+data.map(r=>r.map(rrOpsCsvCell).join(';')).join('\r\n'),'text/csv;charset=utf-8');
 }

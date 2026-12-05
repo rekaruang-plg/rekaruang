@@ -92,12 +92,46 @@ async function loadData(){
 async function refresh(openDetail=true){const tab=$('#projectDetailContent .tab-btn.active')?.dataset.tab;await loadData();renderAll();if(openDetail&&activeProjectId&&$('#projectDetailDialog').open){renderProjectDetail(activeProjectId);if(tab)$('[data-tab="'+tab+'"]',$('#projectDetailContent'))?.click()}}
 
 function projectById(id){return state.projects.find(x=>x.id===id)}
+// Asset purchases are ordinary project expenses. A reserved description prefix
+// supports older database category constraints without moving or duplicating money.
+const RR_ASSET_CATEGORY='Aset Reka Ruang';
+const RR_ASSET_PREFIX='[RR_ASSET_V1] ';
+function rrIsTaggedAsset(t){return t?.type==='expense'&&t.expense_category==='Bahan'&&String(t.description||'').startsWith(RR_ASSET_PREFIX)}
+function rrExpenseCategory(t){return rrIsTaggedAsset(t)?RR_ASSET_CATEGORY:(t?.expense_category||'-')}
+function rrTransactionDescription(t){return rrIsTaggedAsset(t)?String(t.description).slice(RR_ASSET_PREFIX.length):String(t?.description??'')}
+function rrAssetConstraintError(error){
+  if(!error)return false;
+  const msg=String(error.message||'')+' '+String(error.details||'');
+  return (error.code==='23514'&&/expense.category|category.check/i.test(msg))||
+    (error.code==='22P02'&&/enum/i.test(msg)&&msg.includes(RR_ASSET_CATEGORY));
+}
+async function rrWriteTransactionWithAssetCompatibility(payload,write){
+  let result=await write(payload);
+  if(payload.type==='expense'&&payload.expense_category===RR_ASSET_CATEGORY&&rrAssetConstraintError(result.error)){
+    result=await write({...payload,expense_category:'Bahan',description:RR_ASSET_PREFIX+payload.description});
+  }
+  return result;
+}
+function rrAssetTotalsByProject(projects,transactions){
+  const map=new Map();
+  for(const t of transactions){
+    if(t.type!=='expense'||rrExpenseCategory(t)!==RR_ASSET_CATEGORY)continue;
+    const g=map.get(t.project_id)||{id:t.project_id,count:0,total:0};g.count++;g.total+=Number(t.amount||0);map.set(t.project_id,g);
+  }
+  const names=new Map(projects.map(p=>[p.id,p.name]));
+  return [...map.values()].map(x=>({...x,name:names.get(x.id)||'Proyek tidak ditemukan'})).sort((a,b)=>b.total-a.total);
+}
+function rrRenderAssetRecap(){
+  const rows=rrAssetTotalsByProject(state.projects,state.transactions);
+  $('#rrAssetRecap').innerHTML='<div class="muted">Total semua waktu: '+money(rows.reduce((sum,r)=>sum+r.total,0))+' • '+rows.length+' proyek. Sudah termasuk dalam pengeluaran proyek; tidak dikurangi lagi.</div><div class="table-wrap"><table><thead><tr><th>Proyek</th><th>Transaksi aset</th><th>Total aset</th></tr></thead><tbody>'+(rows.map(x=>'<tr><td>'+esc(x.name)+'</td><td>'+x.count+'</td><td>'+money(x.total)+'</td></tr>').join('')||'<tr><td colspan="3">Belum ada pengeluaran aset.</td></tr>')+'</tbody></table></div>';
+}
+
 function financials(projectId){
   const tx=state.transactions.filter(x=>x.project_id===projectId);
   const income=tx.filter(x=>x.type==='income').reduce((a,b)=>a+Number(b.amount),0);
   const expenses=tx.filter(x=>x.type==='expense');
   const expense=expenses.reduce((a,b)=>a+Number(b.amount),0);
-  const byCat={Bahan:0,Jasa:0,Design:0};expenses.forEach(x=>byCat[x.expense_category]=(byCat[x.expense_category]||0)+Number(x.amount));
+  const byCat={Bahan:0,Jasa:0,Design:0,[RR_ASSET_CATEGORY]:0};expenses.forEach(x=>{const k=rrExpenseCategory(x);byCat[k]=(byCat[k]||0)+Number(x.amount)});
   const p=projectById(projectId);return {income,expense,byCat,receivable:Math.max(0,Number(p?.project_value||0)-income),margin:Number(p?.project_value||0)-expense,cash:income-expense};
 }
 function stagePct(status){if(status==='Hold')return 0;const i=STAGES.indexOf(status);return i<0?0:Math.round((i/(STAGES.length-1))*100)}
@@ -107,11 +141,11 @@ function empty(msg){return `<div class="empty">${esc(msg)}</div>`}
 function renderAll(){renderDashboard();renderProjects();renderFinance();renderDocuments();renderSettings();populateDocProjects();renderProfitDistributionOverview()}
 function financeTotals(projects,transactions,distributions){
   let income=0,expense=0,distributed=0;
-  const by={Bahan:0,Jasa:0,Design:0},incomeByProject=new Map();
+  const by={Bahan:0,Jasa:0,Design:0,[RR_ASSET_CATEGORY]:0},incomeByProject=new Map();
   for(const t of transactions){
     const amount=Number(t.amount||0);
     if(t.type==='income'){income+=amount;incomeByProject.set(t.project_id,(incomeByProject.get(t.project_id)||0)+amount)}
-    else if(t.type==='expense'){expense+=amount;by[t.expense_category]=(by[t.expense_category]||0)+amount}
+    else if(t.type==='expense'){expense+=amount;const k=rrExpenseCategory(t);by[k]=(by[k]||0)+amount}
   }
   for(const d of distributions)distributed+=Number(d.amount||0);
   const totalValue=projects.reduce((sum,p)=>sum+Number(p.project_value||0),0);
@@ -164,10 +198,10 @@ function renderDashboard(){
   const period=dashboardPeriod,all=period.mode==='all';
   const f=dashboardPeriodTotals(state.projects,state.transactions,state.profitDistributions,period);
   $('#dashboardPeriodInfo').textContent=all?'Semua waktu • Seluruh proyek dan transaksi tercatat.':'Periode '+dateID(period.start)+' – '+dateID(period.end)+' • Proyek menurut tanggal mulai (atau tanggal dibuat); kas dan bagi hasil menurut tanggal transaksi. Sisa tagihan proyek terpilih dan saldo kas dihitung sampai akhir periode.';
-  $('#metricCards').innerHTML=metric(all?'Total Nilai Semua Proyek':'Nilai Proyek Periode',money(f.totalValue),f.selected.length+' proyek • Nilai kontrak')+metric('Pemasukan Proyek',money(f.income),all?'Kas masuk tercatat':'Pemasukan selama periode')+metric('Pengeluaran Operasional',money(f.expense),'Bahan + jasa + design')+metric('Bagi Hasil',money(f.distributed),'Total pembagian laba tercatat')+metric('Sisa Tagihan',money(f.receivable),all?'Total tagihan belum diterima':'Proyek terpilih • s.d. akhir periode')+metric(all?'Sisa Uang Saat Ini':'Saldo Kas Akhir Periode',money(f.closing),all?'Pemasukan − pengeluaran − bagi hasil':'Kas kumulatif s.d. akhir periode',f.closing<0?'cash-negative':'cash-current');
+  $('#metricCards').innerHTML=metric(all?'Total Nilai Semua Proyek':'Nilai Proyek Periode',money(f.totalValue),f.selected.length+' proyek • Nilai kontrak')+metric('Pemasukan Proyek',money(f.income),all?'Kas masuk tercatat':'Pemasukan selama periode')+metric('Pengeluaran Operasional',money(f.expense),'Bahan + jasa + design + aset')+metric('Bagi Hasil',money(f.distributed),'Total pembagian laba tercatat')+metric('Sisa Tagihan',money(f.receivable),all?'Total tagihan belum diterima':'Proyek terpilih • s.d. akhir periode')+metric(all?'Sisa Uang Saat Ini':'Saldo Kas Akhir Periode',money(f.closing),all?'Pemasukan − pengeluaran − bagi hasil':'Kas kumulatif s.d. akhir periode',f.closing<0?'cash-negative':'cash-current');
   $('#dashboardProfitShares').innerHTML=dashboardMetricBreakdown('Fransen',f.recipients.Fransen,'Bagi hasil tercatat')+dashboardMetricBreakdown('Malian',f.recipients.Malian,'Bagi hasil tercatat')+(f.recipients.Lainnya!==0?dashboardMetricBreakdown('Penerima Lain',f.recipients.Lainnya,'Riwayat bagi hasil sebelumnya'):'')+dashboardMetricBreakdown('Total Bagi Hasil',f.distributed,'Seluruh penerima');
-  const otherExpense=f.expense-f.by.Bahan-f.by.Jasa-f.by.Design;
-  $('#dashboardCashBreakdown').innerHTML=dashboardMetricBreakdown('Bahan',f.by.Bahan)+dashboardMetricBreakdown('Jasa',f.by.Jasa)+dashboardMetricBreakdown('Design',f.by.Design)+(otherExpense!==0?dashboardMetricBreakdown('Pengeluaran Lain',otherExpense):'')+(!all?dashboardMetricBreakdown('Saldo Awal Periode',f.opening,'Kas sebelum periode'):'')+dashboardMetricBreakdown(all?'Kas Bersih Tercatat':'Arus Kas Bersih Periode',f.cash,'Pemasukan − pengeluaran − bagi hasil');
+  const otherExpense=f.expense-f.by.Bahan-f.by.Jasa-f.by.Design-f.by[RR_ASSET_CATEGORY];
+  $('#dashboardCashBreakdown').innerHTML=dashboardMetricBreakdown('Bahan',f.by.Bahan)+dashboardMetricBreakdown('Jasa',f.by.Jasa)+dashboardMetricBreakdown('Design',f.by.Design)+dashboardMetricBreakdown(RR_ASSET_CATEGORY,f.by[RR_ASSET_CATEGORY],'Termasuk biaya proyek')+(otherExpense!==0?dashboardMetricBreakdown('Pengeluaran Lain',otherExpense):'')+(!all?dashboardMetricBreakdown('Saldo Awal Periode',f.opening,'Kas sebelum periode'):'')+dashboardMetricBreakdown(all?'Kas Bersih Tercatat':'Arus Kas Bersih Periode',f.cash,'Pemasukan − pengeluaran − bagi hasil');
   renderDashboardAnalytics(period,f);
   rrAttentionRender();
   const active=f.selected.filter(x=>!['Selesai','Hold'].includes(x.status));
@@ -223,8 +257,8 @@ $('#projectSearch').oninput=renderProjects;$('#projectStatusFilter').onchange=re
 
 function renderFinance(){
   const f=financeTotals(state.projects,state.transactions,state.profitDistributions);
-  $('#financeSummary').innerHTML=metric('Pemasukan',money(f.income),'Semua proyek')+metric('Pengeluaran',money(f.expense),'Semua proyek')+metric('Bahan',money(f.by.Bahan),'Pengeluaran bahan')+metric('Jasa',money(f.by.Jasa),'Tukang / pemasangan')+metric('Design',money(f.by.Design),'Biaya design')+metric('Bagi Hasil',money(f.distributed),'Laba yang telah dibagikan')+metric('Kas Setelah Bagi Hasil',money(f.cash),'Pemasukan dikurangi biaya dan distribusi laba',f.cash<0?'cash-negative':'cash-current');
-  rrOpsFinanceView();
+  $('#financeSummary').innerHTML=metric('Pemasukan',money(f.income),'Semua proyek')+metric('Pengeluaran',money(f.expense),'Semua proyek')+metric('Bahan',money(f.by.Bahan),'Pengeluaran bahan')+metric('Jasa',money(f.by.Jasa),'Tukang / pemasangan')+metric('Design',money(f.by.Design),'Biaya design')+metric(RR_ASSET_CATEGORY,money(f.by[RR_ASSET_CATEGORY]),'Total pengeluaran aset seluruh proyek')+metric('Bagi Hasil',money(f.distributed),'Laba yang telah dibagikan')+metric('Kas Setelah Bagi Hasil',money(f.cash),'Pemasukan dikurangi biaya dan distribusi laba',f.cash<0?'cash-negative':'cash-current');
+  rrOpsFinanceView();rrRenderAssetRecap();
 }
 
 function renderDocuments(){
@@ -253,7 +287,7 @@ function renderProjectDetail(id){
   const summary=`<div class="detail-summary">${summaryCard('Nilai Proyek',money(p.project_value))}${summaryCard('Pemasukan',money(f.income))}${summaryCard('Pengeluaran',money(f.expense))}${summaryCard('Sisa Tagihan',money(f.receivable))}${summaryCard('Margin Kotor',money(f.margin))}${projectVolumePriceLabel(p)?summaryCard('Volume & Harga Rata-rata',esc(projectVolumePriceLabel(p))):''}</div>`;
   const tabs=`<div class="detail-tabs"><button class="tab-btn active" data-tab="overview">Overview</button><button class="tab-btn" data-tab="finance">Keuangan</button><button class="tab-btn" data-tab="volume">Volume Pekerjaan</button><button class="tab-btn" data-tab="operations">RAB & Termin</button><button class="tab-btn" data-tab="profit">Bagi Hasil</button><button class="tab-btn" data-tab="design">Design</button><button class="tab-btn" data-tab="progress">Progress</button><button class="tab-btn" data-tab="bast">BAST</button><button class="tab-btn" data-tab="docs">Dokumen</button><button class="tab-btn" data-tab="final">Hasil Akhir</button></div>`;
   const overview=`<section class="tab-pane active" data-pane="overview"><div class="detail-actions">${p.finance_closed_at?'':`<button class="btn primary small" data-action="add-tx" data-id="${id}">+ Transaksi</button>`}<button class="btn ghost small" data-action="update-progress" data-id="${id}">Update Progress</button><button class="btn ghost small" data-action="edit-project" data-id="${id}">Edit Proyek</button></div><div style="display:flex;gap:8px;align-items:center;margin-bottom:15px">${statusPill(p.status)}<strong>${esc(p.status)}</strong></div><h3>Scope Pekerjaan</h3><div class="scope-box">${esc(p.scope||'Belum ada scope.')}</div>${p.notes?`<h3>Catatan Internal</h3><div class="scope-box">${esc(p.notes)}</div>`:''}${p._rrInvalid?'<div class="notice warning">Data tambahan proyek tidak terbaca. Simpanan lama dipertahankan; jangan timpa catatan internal.</div>':''}</section>`;
-  const finance=`<section class="tab-pane" data-pane="finance"><div class="detail-actions">${p.finance_closed_at?'<span class="pill done">Tambah, edit, dan hapus transaksi diblokir setelah tutup keuangan</span>':`<button class="btn primary small" data-action="add-tx" data-id="${id}">+ Tambah Transaksi</button>`}</div><div class="expense-split">${expenseBox('Bahan',f.byCat.Bahan)}${expenseBox('Jasa',f.byCat.Jasa)}${expenseBox('Design',f.byCat.Design)}</div>${transactionTable(tx)}</section>`;
+  const finance=`<section class="tab-pane" data-pane="finance"><div class="detail-actions">${p.finance_closed_at?'<span class="pill done">Tambah, edit, dan hapus transaksi diblokir setelah tutup keuangan</span>':`<button class="btn primary small" data-action="add-tx" data-id="${id}">+ Tambah Transaksi</button>`}</div><div class="expense-split">${expenseBox('Bahan',f.byCat.Bahan)}${expenseBox('Jasa',f.byCat.Jasa)}${expenseBox('Design',f.byCat.Design)}${expenseBox(RR_ASSET_CATEGORY,f.byCat[RR_ASSET_CATEGORY])}</div>${transactionTable(tx)}</section>`;
   const ai=files.filter(x=>x.file_type==='design_ai'),fix=files.filter(x=>x.file_type==='design_fix');
   const design=`<section class="tab-pane" data-pane="design"><div class="detail-actions"><button class="btn primary small" data-action="upload-file" data-id="${id}" data-type="design_ai">Upload Design AI</button><button class="btn ghost small" data-action="upload-file" data-id="${id}" data-type="design_fix">Upload Design Fix</button></div><h3>Design AI / Konsep</h3>${fileGrid(ai)}<h3>Design Fix / Approved</h3>${fileGrid(fix)}</section>`;
   const progressPane=`<section class="tab-pane" data-pane="progress"><div class="detail-actions"><button class="btn primary small" data-action="update-progress" data-id="${id}">+ Update Tahap / Tanggal</button></div>${timelineHtml(p,progress)}</section>`;
@@ -267,7 +301,7 @@ function renderProjectDetail(id){
 }
 function summaryCard(l,v){return `<div class="summary-card"><span>${esc(l)}</span><strong>${v}</strong></div>`}
 function expenseBox(c,v){return `<div class="expense-box"><span>${esc(c)}</span><strong>${money(v)}</strong></div>`}
-function transactionTable(tx){return `<div class="table-wrap"><table><thead><tr><th>Tanggal</th><th>Jenis</th><th>Kategori</th><th>Keterangan</th><th>Nominal</th><th>Aksi</th></tr></thead><tbody>${tx.length?tx.map(x=>`<tr><td>${dateID(x.tx_date)}</td><td>${x.type==='income'?'Pemasukan':'Pengeluaran'}</td><td>${esc(x.type==='income'?(x.income_category||'-'):(x.expense_category||'-'))}</td><td>${esc(x.description)}</td><td class="${x.type==='income'?'money-in':'money-out'}">${x.type==='income'?'+':'-'} ${money(x.amount)}</td><td>${transactionActions(x)}</td></tr>`).join(''):`<tr><td colspan="6">Belum ada transaksi.</td></tr>`}</tbody></table></div>`}
+function transactionTable(tx){return `<div class="table-wrap"><table><thead><tr><th>Tanggal</th><th>Jenis</th><th>Kategori</th><th>Keterangan</th><th>Nominal</th><th>Aksi</th></tr></thead><tbody>${tx.length?tx.map(x=>`<tr><td>${dateID(x.tx_date)}</td><td>${x.type==='income'?'Pemasukan':'Pengeluaran'}</td><td>${esc(x.type==='income'?(x.income_category||'-'):rrExpenseCategory(x))}</td><td>${esc(rrTransactionDescription(x))}</td><td class="${x.type==='income'?'money-in':'money-out'}">${x.type==='income'?'+':'-'} ${money(x.amount)}</td><td>${transactionActions(x)}</td></tr>`).join(''):`<tr><td colspan="6">Belum ada transaksi.</td></tr>`}</tbody></table></div>`}
 function timelineHtml(p,recs){const map=Object.fromEntries(recs.map(x=>[x.stage,x]));return `<div class="timeline">${STAGES.map((s,i)=>{const r=map[s],done=!!r,current=p.status===s;return `<div class="timeline-item ${done?'done':''} ${current?'current':''}"><div class="timeline-dot">${done?'✓':i+1}</div><div class="timeline-content"><strong><span>${esc(s)}</span>${['Pemasangan','Selesai'].includes(s)?'<span class="pill warn">BAST wajib</span>':''}</strong><small>${r?dateID(r.progress_date)+(r.notes?' • '+esc(r.notes):''):'Belum ada update'}</small></div></div>`}).join('')}</div>`}
 function bastCard(id,type,title,b,desc){return `<div class="bast-card"><h4>${esc(title)}</h4><p>${esc(desc)}</p><div>${b?(b.status==='signed'?'<span class="pill done">Signed</span>':'<span class="pill warn">Draft</span>'):'<span class="pill">Belum dibuat</span>'}</div>${b?.doc_number?`<div class="muted" style="margin-top:7px">${esc(b.doc_number)} • ${dateID(b.bast_date)}</div>`:''}<div class="detail-actions" style="margin-top:12px"><button class="btn ${b?'ghost':'primary'} small" data-action="open-bast" data-id="${id}" data-type="${type}">${b?'Buka / Edit':'Buat BAST'}</button>${b?`<button class="btn ghost small" data-action="print-bast" data-bast-id="${b.id}">Preview / Print</button><button class="btn primary small" data-action="download-bast" data-bast-id="${b.id}">Download PDF</button>`:''}</div></div>`}
 function fileGrid(files){return files.length?`<div class="file-grid">${files.map(f=>`<div class="file-card"><div id="fileprev-${f.id}" class="file-preview">${f.mime_type?.startsWith('image/')?'Memuat...':'PDF / FILE'}</div><div class="file-meta"><strong title="${esc(f.file_name)}">${esc(f.file_name)}</strong><span>${esc(f.caption||'Tanpa caption')} • ${new Date(f.created_at).toLocaleString('id-ID')}</span></div><div class="file-actions"><button class="btn ghost small" data-action="open-file" data-id="${f.id}">Buka</button><button class="btn danger small" data-action="delete-file" data-id="${f.id}">Hapus</button></div></div>`).join('')}</div>`:empty('Belum ada file.')}
@@ -290,11 +324,12 @@ function openTransaction(id,tx=null){
   const cat=f.elements.expense_category;
   [...cat.options].filter(o=>o.dataset.legacy==='true').forEach(o=>o.remove());
   if(tx){
-    if(tx.expense_category&&![...cat.options].some(o=>o.value===tx.expense_category)){
-      const opt=document.createElement('option');opt.value=tx.expense_category;opt.textContent=tx.expense_category;opt.dataset.legacy='true';cat.append(opt);
+    const displayCategory=rrExpenseCategory(tx);
+    if(tx.expense_category&&![...cat.options].some(o=>o.value===displayCategory)){
+      const opt=document.createElement('option');opt.value=displayCategory;opt.textContent=displayCategory;opt.dataset.legacy='true';cat.append(opt);
     }
     for(const k of ['type','tx_date','income_category','expense_category','amount','description']){
-      if(tx[k]!=null)f.elements[k].value=tx[k];
+      if(tx[k]!=null)f.elements[k].value=k==='expense_category'?displayCategory:k==='description'?rrTransactionDescription(tx):tx[k];
     }
   }
   $('#transactionDialogTitle').textContent=tx?'Edit Transaksi':'Tambah Transaksi';
@@ -323,6 +358,7 @@ function transactionPayload(fd){
   if(!['income','expense'].includes(fd.type))throw Error('Jenis transaksi tidak valid.');
   if(!Number.isSafeInteger(amount)||amount<=0)throw Error('Nominal harus berupa rupiah bulat lebih dari nol.');
   if(!fd.tx_date||!description)throw Error('Tanggal dan keterangan wajib diisi.');
+  if(description.startsWith(RR_ASSET_PREFIX))throw Error('Awalan keterangan tersebut khusus untuk sistem.');
   if(fd.type==='expense'&&!fd.expense_category)throw Error('Pilih kategori pengeluaran.');
   return {type:fd.type,tx_date:fd.tx_date,amount,description,
     expense_category:fd.type==='expense'?fd.expense_category:null,
@@ -343,11 +379,11 @@ $('#transactionForm').onsubmit=async e=>{
     await rrRequireOpen(projectId);
     if(old){
       await rrGuardLinkedReceipt(old.id);
-      const {data,error}=await matchTransactionSnapshot(db.from('transactions').update(payload).eq('id',old.id),old).select('id');
+      const {data,error}=await rrWriteTransactionWithAssetCompatibility(payload,data=>matchTransactionSnapshot(db.from('transactions').update(data).eq('id',old.id),old).select('id'));
       if(error)throw error;
       if(!data?.length)throw Error('Transaksi berubah, sudah dihapus, atau izin edit tidak tersedia. Muat ulang data.');
     }else{
-      const {error}=await db.from('transactions').insert({...payload,project_id:projectId,created_by:session.user.id});
+      const {error}=await rrWriteTransactionWithAssetCompatibility(payload,data=>db.from('transactions').insert({...data,project_id:projectId,created_by:session.user.id}));
       if(error)throw error;
     }
     $('#transactionDialog').close();editingTransaction=null;
@@ -361,7 +397,7 @@ async function deleteTransaction(id){
   if(!tx)return alert('Transaksi tidak ditemukan. Muat ulang data.');
   const p=projectById(tx.project_id);
   if(!p||p.finance_closed_at||p._rrInvalid)return alert('Transaksi proyek ini terkunci.');
-  if(!confirm('Hapus transaksi ini secara permanen?\n\nProyek: '+p.name+'\nTanggal: '+dateID(tx.tx_date)+'\nKeterangan: '+tx.description+'\nNominal: '+money(tx.amount)+'\n\nSaldo, biaya, laba, dan sisa tagihan akan dihitung ulang. Dokumen yang sudah diterbitkan tidak otomatis diubah.'))return;
+  if(!confirm('Hapus transaksi ini secara permanen?\n\nProyek: '+p.name+'\nTanggal: '+dateID(tx.tx_date)+'\nKeterangan: '+rrTransactionDescription(tx)+'\nNominal: '+money(tx.amount)+'\n\nSaldo, biaya, laba, dan sisa tagihan akan dihitung ulang. Dokumen yang sudah diterbitkan tidak otomatis diubah.'))return;
   deletingTransactions.add(id);
   try{
     await rrRequireOpen(tx.project_id);

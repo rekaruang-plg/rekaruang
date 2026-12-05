@@ -34,13 +34,13 @@ function dashboardMonths(transactions,distributions,period){
   const [sy,sm]=start.split('-').map(Number),[ey,em]=end.split('-').map(Number);
   // Limit pathological ranges while keeping every month with actual activity.
   const count=(ey-sy)*12+em-sm+1;
-  const row=key=>{if(!months.has(key))months.set(key,{month:key,income:0,expense:0,profit:0,Fransen:0,Malian:0,Lainnya:0,total:0});return months.get(key)};
+  const row=key=>{if(!months.has(key))months.set(key,{month:key,income:0,expense:0,assets:0,profit:0,Fransen:0,Malian:0,Lainnya:0,total:0});return months.get(key)};
   if(count<=1200)for(let i=0;i<count;i++){const n=sy*12+sm-1+i;row(String(Math.floor(n/12)).padStart(4,'0')+'-'+String(n%12+1).padStart(2,'0'))}
   for(const t of transactions){
     const date=dashboardLocalDate(t.tx_date);
     if(!date||!dashboardInPeriod(date,period))continue;
     const r=row(date.slice(0,7)),amount=Number(t.amount||0);
-    if(t.type==='income')r.income+=amount;else if(t.type==='expense')r.expense+=amount;
+    if(t.type==='income')r.income+=amount;else if(t.type==='expense'){r.expense+=amount;if(rrExpenseCategory(t)===RR_ASSET_CATEGORY)r.assets+=amount}
   }
   for(const d of distributions){
     const date=dashboardLocalDate(d.paid_date);
@@ -107,7 +107,7 @@ function renderDashboardAnalytics(period,f){
   document.querySelector('#dashboardReceivables').innerHTML=dashboardAnalyticsTable(['Client','Proyek','Nilai Kontrak','Diterima s.d. Akhir Periode','Sisa Tagihan'],piutang.map(r=>'<tr><td>'+esc(r.project.client_name||'—')+'</td><td>'+dashboardProjectLink(r.project)+'</td>'+dashboardAnalyticsMoney(r.value)+dashboardAnalyticsMoney(r.income)+dashboardAnalyticsMoney(r.receivable)+'</tr>'),'Tidak ada piutang proyek terpilih.');
   const months=dashboardMonths(state.transactions,state.profitDistributions,period);
   document.querySelector('#dashboardMonthlyChart').innerHTML=dashboardMonthlyChart(months);
-  document.querySelector('#dashboardMonthlyFinance').innerHTML=dashboardAnalyticsTable(['Bulan','Pemasukan','Biaya Operasional','Selisih sebelum Bagi Hasil'],months.map(r=>'<tr><td>'+esc(dashboardMonthLabel(r.month))+'</td>'+dashboardAnalyticsMoney(r.income)+dashboardAnalyticsMoney(r.expense)+dashboardAnalyticsMoney(r.profit)+'</tr>'),'Belum ada data bulanan.');
+  document.querySelector('#dashboardMonthlyFinance').innerHTML=dashboardAnalyticsTable(['Bulan','Pemasukan','Total Biaya (termasuk aset)','Aset (bagian dari biaya)','Selisih sebelum Bagi Hasil'],months.map(r=>'<tr><td>'+esc(dashboardMonthLabel(r.month))+'</td>'+dashboardAnalyticsMoney(r.income)+dashboardAnalyticsMoney(r.expense)+dashboardAnalyticsMoney(r.assets)+dashboardAnalyticsMoney(r.profit)+'</tr>'),'Belum ada data bulanan.');
   document.querySelector('#dashboardMonthlyShares').innerHTML=dashboardAnalyticsTable(['Bulan','Fransen','Malian','Penerima Lain','Total','Selisih F − M'],months.map(r=>'<tr><td>'+esc(dashboardMonthLabel(r.month))+'</td>'+dashboardAnalyticsMoney(r.Fransen)+dashboardAnalyticsMoney(r.Malian)+dashboardAnalyticsMoney(r.Lainnya)+dashboardAnalyticsMoney(r.total)+dashboardAnalyticsMoney(r.Fransen-r.Malian)+'</tr>'),'Belum ada pembagian bertanggal.');
   const audit=dashboardShareAudit(state.projects,f.shares,state.profitDistributions);
   const mismatch=audit.filter(r=>Math.abs(r.diff)>1||r.Lainnya!==0);

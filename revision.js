@@ -57,7 +57,7 @@ function rrCalcApply(){
 }
 function rrAttentionRows(projects,transactions,files,basts,shares,today){
   const tx=new Map(),fileMap=new Map(),bastMap=new Map(),paid=new Map();
-  for(const t of transactions){const a=tx.get(t.project_id)||{income:0,expense:0,by:{}};if(t.type==='income')a.income+=Number(t.amount||0);if(t.type==='expense'){const n=Number(t.amount||0),k=['Bahan','Jasa','Design'].includes(t.expense_category)?t.expense_category:'Lainnya';a.expense+=n;a.by[k]=(a.by[k]||0)+n}tx.set(t.project_id,a)}
+  for(const t of transactions){const a=tx.get(t.project_id)||{income:0,expense:0,by:{}};if(t.type==='income')a.income+=Number(t.amount||0);if(t.type==='expense'){const n=Number(t.amount||0),category=rrExpenseCategory(t),k=['Bahan','Jasa','Design',RR_ASSET_CATEGORY].includes(category)?category:'Lainnya';a.expense+=n;a.by[k]=(a.by[k]||0)+n}tx.set(t.project_id,a)}
   for(const f of files){const a=fileMap.get(f.project_id)||new Set();a.add(f.file_type);fileMap.set(f.project_id,a)}
   for(const b of basts){if(b.status==='signed'){const a=bastMap.get(b.project_id)||new Set();a.add(b.bast_type);bastMap.set(b.project_id,a)}}
   for(const d of shares)paid.set(d.project_id,(paid.get(d.project_id)||0)+Number(d.amount||0));
