@@ -91,13 +91,13 @@ async function rrOpsSavePlan(form){
 function rrOpsFinanceLedger(){
   return [...state.transactions,...state.profitDistributions.map(x=>({...x,type:'distribution',tx_date:x.paid_date,description:x.recipient_name+(x.notes?' — '+x.notes:'')}))];
 }
-function rrOpsCategory(t){return t.type==='distribution'?'Bagi Hasil':t.type==='income'?(t.income_category||'-'):(t.expense_category||'-')}
+function rrOpsCategory(t){return rrAssetCategory(t)||(t.type==='distribution'?'Bagi Hasil':t.type==='income'?(t.income_category||'-'):(t.expense_category||'-'))}
 function rrOpsFilteredLedger(rows,filters,projects){
   const names=new Map(projects.map(p=>[p.id,p]));
   const query=String(filters.query||'').trim().toLowerCase();
   return rows.filter(t=>{
     const p=names.get(t.project_id),date=String(t.tx_date||'');
-    return (!filters.project||t.project_id===filters.project)&&(!filters.type||t.type===filters.type)&&(!filters.category||rrOpsCategory(t)===filters.category)&&(!filters.from||date&&date>=filters.from)&&(!filters.to||date&&date<=filters.to)&&(!query||[t.description,t.amount,p?.name,p?.client_name,rrOpsCategory(t)].join(' ').toLowerCase().includes(query));
+    return (!filters.project||(filters.project===RR_ASSET_FILTER?rrIsAssetTx(t):t.project_id===filters.project))&&(!filters.type||t.type===filters.type)&&(!filters.category||rrOpsCategory(t)===filters.category)&&(!filters.from||date&&date>=filters.from)&&(!filters.to||date&&date<=filters.to)&&(!query||[t.description,t.amount,p?.name,p?.client_name,rrAssetProjectLabel(t),rrOpsCategory(t)].join(' ').toLowerCase().includes(query));
   }).sort((a,b)=>String(b.tx_date||'').localeCompare(String(a.tx_date||''))||String(b.id||'').localeCompare(String(a.id||'')));
 }
 function rrOpsSetOptions(el,options,label){
@@ -113,14 +113,14 @@ function rrOpsDailyBalances(ledger){
 }
 function rrOpsFinanceView(){
   const ledger=rrOpsFinanceLedger(),balances=rrOpsDailyBalances(ledger);
-  rrOpsSetOptions($('#rrFinanceProject'),state.projects.map(p=>[p.id,p.name]),'Semua proyek');
+  rrOpsSetOptions($('#rrFinanceProject'),[[RR_ASSET_FILTER,RR_ASSET_LABEL+' (Global)'],...state.projects.map(p=>[p.id,p.name])],'Semua proyek + global');
   rrOpsSetOptions($('#rrFinanceCategory'),[...new Set(ledger.map(rrOpsCategory))].sort().map(x=>[x,x]),'Semua kategori');
   const filters=rrOpsFinanceFilters();
   if(filters.from&&filters.to&&filters.from>filters.to){$('#rrFinanceInfo').textContent='Rentang tanggal tidak valid.';$('#allTransactionsBody').innerHTML='<tr><td colspan="8">Perbaiki rentang tanggal.</td></tr>';return}
   const list=rrOpsFilteredLedger(ledger,filters,state.projects);
   const income=list.filter(t=>t.type==='income').reduce((a,t)=>a+Number(t.amount||0),0),expense=list.filter(t=>t.type==='expense').reduce((a,t)=>a+Number(t.amount||0),0),shares=list.filter(t=>t.type==='distribution').reduce((a,t)=>a+Number(t.amount||0),0);
   $('#rrFinanceInfo').textContent=list.length+' transaksi • Masuk '+money(income)+' • Biaya '+money(expense)+' • Bagi hasil '+money(shares)+' • Arus bersih '+money(income-expense-shares)+'. Kartu di atas tetap total seluruh waktu.';
-  $('#allTransactionsBody').innerHTML=list.length?list.map(t=>'<tr><td>'+dateID(t.tx_date)+'</td><td>'+esc(projectById(t.project_id)?.name||'-')+'</td><td>'+({income:'Pemasukan',expense:'Pengeluaran',distribution:'Distribusi Laba'}[t.type]||esc(t.type))+'</td><td>'+esc(rrOpsCategory(t))+'</td><td>'+esc(t.description)+'</td><td class="'+(t.type==='income'?'money-in':'money-out')+'">'+(t.type==='income'?'+':'-')+' '+money(t.amount)+'</td><td>'+(balances.has(t.tx_date)?money(balances.get(t.tx_date)):'—')+'</td><td>'+transactionActions(t)+'</td></tr>').join(''):'<tr><td colspan="8">Tidak ada transaksi sesuai filter.</td></tr>';
+  $('#allTransactionsBody').innerHTML=list.length?list.map(t=>'<tr><td>'+dateID(t.tx_date)+'</td><td>'+esc(rrAssetProjectLabel(t))+'</td><td>'+({income:'Pemasukan',expense:'Pengeluaran',distribution:'Distribusi Laba'}[t.type]||esc(t.type))+'</td><td>'+esc(rrOpsCategory(t))+'</td><td>'+esc(t.description)+'</td><td class="'+(t.type==='income'?'money-in':'money-out')+'">'+(t.type==='income'?'+':'-')+' '+money(t.amount)+'</td><td>'+(balances.has(t.tx_date)?money(balances.get(t.tx_date)):'—')+'</td><td>'+transactionActions(t)+'</td></tr>').join(''):'<tr><td colspan="8">Tidak ada transaksi sesuai filter.</td></tr>';
 }
 function rrOpsCsvCell(value){
   let text=String(value??'');if(typeof value!=='number'&&/^[\s]*[=+\-@]/.test(text))text="'"+text;
@@ -132,7 +132,7 @@ function rrOpsDownload(name,text,type){
 function rrOpsExportFinance(){
   const f=rrOpsFinanceFilters();if(f.from&&f.to&&f.from>f.to)return alert('Rentang tanggal tidak valid.');
   const ledger=rrOpsFinanceLedger(),rows=rrOpsFilteredLedger(ledger,f,state.projects),balances=rrOpsDailyBalances(ledger);
-  const data=[['Tanggal','Proyek','Client','Jenis','Kategori','Keterangan','Pemasukan','Pengeluaran','Bagi Hasil','Saldo Akhir Hari (semua proyek)'],...rows.map(t=>[t.tx_date,projectById(t.project_id)?.name,projectById(t.project_id)?.client_name,t.type,rrOpsCategory(t),t.description,t.type==='income'?Number(t.amount):0,t.type==='expense'?Number(t.amount):0,t.type==='distribution'?Number(t.amount):0,balances.get(t.tx_date)??''])];
+  const data=[['Tanggal','Proyek','Client','Jenis','Kategori','Keterangan','Pemasukan','Pengeluaran','Bagi Hasil','Saldo Akhir Hari (semua proyek)'],...rows.map(t=>[t.tx_date,rrAssetProjectLabel(t),rrIsAssetTx(t)?'Reka Ruang (Internal)':projectById(t.project_id)?.client_name,t.type,rrOpsCategory(t),t.description,t.type==='income'?Number(t.amount):0,t.type==='expense'?Number(t.amount):0,t.type==='distribution'?Number(t.amount):0,balances.get(t.tx_date)??''])];
   rrOpsDownload('Reka-Ruang-Transaksi-'+dashboardLocalDate()+'.csv','\uFEFF'+data.map(r=>r.map(rrOpsCsvCell).join(';')).join('\r\n'),'text/csv;charset=utf-8');
 }
 function rrOpsRenderKanban(list){
@@ -167,7 +167,7 @@ function rrOpsSaveDefaults(form){
 function rrOpsRenderDefaults(){const f=$('#rrOpsDefaultsForm');for(const [k,v] of Object.entries(rrOpsDefaults()))if(f.elements[k])f.elements[k].value=v}
 function rrOpsExportBackup(){
   if(!confirm('Unduh salinan data yang sedang dimuat? File berisi data bisnis dan client. Simpan di tempat aman. Tidak termasuk file lampiran atau backup database penuh.'))return;
-  const data={exported_at:new Date().toISOString(),projects:state.projects.map(p=>{const {_rrMeta,_rrRawNotes,_rrInvalid,finance_closed_at,finance_close_income,finance_close_expense,finance_close_profit,...rest}=p;return {...rest,notes:_rrRawNotes}}),transactions:state.transactions,progress:state.progress,files:state.files,basts:state.basts,documents:state.documents,settings:state.settings};
+  const data={exported_at:new Date().toISOString(),projects:[...rrAssetCarriers,...state.projects.map(p=>{const {_rrMeta,_rrRawNotes,_rrInvalid,finance_closed_at,finance_close_income,finance_close_expense,finance_close_profit,...rest}=p;return {...rest,notes:_rrRawNotes}})],transactions:state.transactions,progress:state.progress,files:state.files,basts:state.basts,documents:state.documents,settings:state.settings};
   rrOpsDownload('Reka-Ruang-Salinan-Data-'+dashboardLocalDate()+'.json',JSON.stringify(data,null,2),'application/json');
 }
 document.addEventListener('submit',e=>{if(e.target.id==='rrOpsPlanForm'){e.preventDefault();rrOpsSavePlan(e.target)}if(e.target.id==='rrOpsAddendumForm'){e.preventDefault();rrOpsSaveAddendum(e.target)}if(e.target.id==='rrOpsDefaultsForm'){e.preventDefault();rrOpsSaveDefaults(e.target)}});
@@ -224,6 +224,6 @@ function rrOpsExportMonthly(){
   const selected=rrOpsFilteredLedger(rrOpsFinanceLedger(),f,state.projects);
   const tx=selected.filter(t=>t.type!=='distribution'),shares=selected.filter(t=>t.type==='distribution').map(t=>({...t,paid_date:t.tx_date}));
   const months=dashboardMonths(tx,shares,{mode:'all'});
-  const data=[['Bulan','Pemasukan','Biaya Operasional','Selisih sebelum Bagi Hasil','Fransen','Malian','Penerima Lain','Total Bagi Hasil','Arus Kas Bersih'],...months.map(m=>[m.month,m.income,m.expense,m.profit,m.Fransen,m.Malian,m.Lainnya,m.total,m.profit-m.total])];
+  const data=[['Bulan','Pemasukan','Biaya Operasional','Pengeluaran Aset Global','Selisih Kas sebelum Bagi Hasil','Fransen','Malian','Penerima Lain','Total Bagi Hasil','Arus Kas Bersih'],...months.map(m=>[m.month,m.income,m.expense-m.assets,m.assets,m.profit,m.Fransen,m.Malian,m.Lainnya,m.total,m.profit-m.total])];
   rrOpsDownload('Reka-Ruang-Rekap-Bulanan-'+dashboardLocalDate()+'.csv','\uFEFF'+data.map(r=>r.map(rrOpsCsvCell).join(';')).join('\r\n'),'text/csv;charset=utf-8');
 }
