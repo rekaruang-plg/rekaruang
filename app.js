@@ -83,11 +83,13 @@ async function loadData(){
     db.from('project_files').select('*').order('created_at',{ascending:false}),
     db.from('basts').select('*').order('created_at',{ascending:false}),
     db.from('documents').select('*').order('created_at',{ascending:false}),
-    db.from('company_settings').select('*').eq('id','company').maybeSingle()
+    db.from('company_settings').select('*').eq('id','company').maybeSingle(),
+    rrReadAssetCarriers()
   ];
-  const [p,t,pr,f,b,d,s]=await Promise.all(queries);
-  const err=[p,t,pr,f,b,d,s].find(x=>x.error)?.error;if(err)throw err;
-  state.projects=rrHydrateProjects(p.data||[]);state.transactions=t.data||[];state.progress=pr.data||[];state.files=f.data||[];state.basts=b.data||[];state.documents=d.data||[];state.settings=s.data||{id:'company',business_name:'Reka Ruang'};
+  const [p,t,pr,f,b,d,s,assets]=await Promise.all(queries);
+  const err=[p,t,pr,f,b,d,s,assets].find(x=>x.error)?.error;if(err)throw err;
+  const partition=rrPartitionAssetProjects(p.data||[],assets.data||[]);rrAssetCarriers=partition.carriers;
+  state.projects=rrHydrateProjects(partition.projects);state.transactions=t.data||[];state.progress=(pr.data||[]).filter(x=>!rrIsAssetTx(x));state.files=(f.data||[]).filter(x=>!rrIsAssetTx(x));state.basts=(b.data||[]).filter(x=>!rrIsAssetTx(x));state.documents=(d.data||[]).filter(x=>!rrIsAssetTx(x));state.settings=s.data||{id:'company',business_name:'Reka Ruang'};
 }
 async function refresh(openDetail=true){const tab=$('#projectDetailContent .tab-btn.active')?.dataset.tab;await loadData();renderAll();if(openDetail&&activeProjectId&&$('#projectDetailDialog').open){renderProjectDetail(activeProjectId);if(tab)$('[data-tab="'+tab+'"]',$('#projectDetailContent'))?.click()}}
 
@@ -107,16 +109,16 @@ function empty(msg){return `<div class="empty">${esc(msg)}</div>`}
 function renderAll(){renderDashboard();renderProjects();renderFinance();renderDocuments();renderSettings();populateDocProjects();renderProfitDistributionOverview()}
 function financeTotals(projects,transactions,distributions){
   let income=0,expense=0,distributed=0;
-  const by={Bahan:0,Jasa:0,Design:0},incomeByProject=new Map();
+  const by={Bahan:0,Jasa:0,Design:0,[RR_ASSET_LABEL]:0},incomeByProject=new Map();
   for(const t of transactions){
     const amount=Number(t.amount||0);
     if(t.type==='income'){income+=amount;incomeByProject.set(t.project_id,(incomeByProject.get(t.project_id)||0)+amount)}
-    else if(t.type==='expense'){expense+=amount;by[t.expense_category]=(by[t.expense_category]||0)+amount}
+    else if(t.type==='expense'){expense+=amount;const category=rrAssetCategory(t)||t.expense_category;by[category]=(by[category]||0)+amount}
   }
   for(const d of distributions)distributed+=Number(d.amount||0);
   const totalValue=projects.reduce((sum,p)=>sum+Number(p.project_value||0),0);
   const receivable=projects.reduce((sum,p)=>sum+Math.max(0,Number(p.project_value||0)-(incomeByProject.get(p.id)||0)),0);
-  return {totalValue,income,expense,distributed,receivable,cash:income-expense-distributed,by};
+  return {totalValue,income,expense,assetExpense:by[RR_ASSET_LABEL],operatingExpense:expense-by[RR_ASSET_LABEL],distributed,receivable,cash:income-expense-distributed,by};
 }
 let dashboardPeriod={mode:'all',start:null,end:null};
 function dashboardLocalDate(value){
@@ -164,10 +166,10 @@ function renderDashboard(){
   const period=dashboardPeriod,all=period.mode==='all';
   const f=dashboardPeriodTotals(state.projects,state.transactions,state.profitDistributions,period);
   $('#dashboardPeriodInfo').textContent=all?'Semua waktu • Seluruh proyek dan transaksi tercatat.':'Periode '+dateID(period.start)+' – '+dateID(period.end)+' • Proyek menurut tanggal mulai (atau tanggal dibuat); kas dan bagi hasil menurut tanggal transaksi. Sisa tagihan proyek terpilih dan saldo kas dihitung sampai akhir periode.';
-  $('#metricCards').innerHTML=metric(all?'Total Nilai Semua Proyek':'Nilai Proyek Periode',money(f.totalValue),f.selected.length+' proyek • Nilai kontrak')+metric('Pemasukan Proyek',money(f.income),all?'Kas masuk tercatat':'Pemasukan selama periode')+metric('Pengeluaran Operasional',money(f.expense),'Bahan + jasa + design')+metric('Bagi Hasil',money(f.distributed),'Total pembagian laba tercatat')+metric('Sisa Tagihan',money(f.receivable),all?'Total tagihan belum diterima':'Proyek terpilih • s.d. akhir periode')+metric(all?'Sisa Uang Saat Ini':'Saldo Kas Akhir Periode',money(f.closing),all?'Pemasukan − pengeluaran − bagi hasil':'Kas kumulatif s.d. akhir periode',f.closing<0?'cash-negative':'cash-current');
+  $('#metricCards').innerHTML=metric(all?'Total Nilai Semua Proyek':'Nilai Proyek Periode',money(f.totalValue),f.selected.length+' proyek • Nilai kontrak')+metric('Pemasukan Proyek',money(f.income),all?'Kas masuk tercatat':'Pemasukan selama periode')+metric('Pengeluaran Operasional',money(f.operatingExpense),'Biaya proyek')+metric('Aset Reka Ruang',money(f.assetExpense),'Pengeluaran global perusahaan')+metric('Bagi Hasil',money(f.distributed),'Total pembagian laba tercatat')+metric('Sisa Tagihan',money(f.receivable),all?'Total tagihan belum diterima':'Proyek terpilih • s.d. akhir periode')+metric(all?'Sisa Uang Saat Ini':'Saldo Kas Akhir Periode',money(f.closing),all?'Pemasukan − pengeluaran − bagi hasil':'Kas kumulatif s.d. akhir periode',f.closing<0?'cash-negative':'cash-current');
   $('#dashboardProfitShares').innerHTML=dashboardMetricBreakdown('Fransen',f.recipients.Fransen,'Bagi hasil tercatat')+dashboardMetricBreakdown('Malian',f.recipients.Malian,'Bagi hasil tercatat')+(f.recipients.Lainnya!==0?dashboardMetricBreakdown('Penerima Lain',f.recipients.Lainnya,'Riwayat bagi hasil sebelumnya'):'')+dashboardMetricBreakdown('Total Bagi Hasil',f.distributed,'Seluruh penerima');
-  const otherExpense=f.expense-f.by.Bahan-f.by.Jasa-f.by.Design;
-  $('#dashboardCashBreakdown').innerHTML=dashboardMetricBreakdown('Bahan',f.by.Bahan)+dashboardMetricBreakdown('Jasa',f.by.Jasa)+dashboardMetricBreakdown('Design',f.by.Design)+(otherExpense!==0?dashboardMetricBreakdown('Pengeluaran Lain',otherExpense):'')+(!all?dashboardMetricBreakdown('Saldo Awal Periode',f.opening,'Kas sebelum periode'):'')+dashboardMetricBreakdown(all?'Kas Bersih Tercatat':'Arus Kas Bersih Periode',f.cash,'Pemasukan − pengeluaran − bagi hasil');
+  const otherExpense=f.operatingExpense-f.by.Bahan-f.by.Jasa-f.by.Design;
+  $('#dashboardCashBreakdown').innerHTML=dashboardMetricBreakdown('Bahan',f.by.Bahan)+dashboardMetricBreakdown('Jasa',f.by.Jasa)+dashboardMetricBreakdown('Design',f.by.Design)+dashboardMetricBreakdown(RR_ASSET_LABEL,f.assetExpense,'Biaya perolehan global')+(otherExpense!==0?dashboardMetricBreakdown('Pengeluaran Lain',otherExpense):'')+(!all?dashboardMetricBreakdown('Saldo Awal Periode',f.opening,'Kas sebelum periode'):'')+dashboardMetricBreakdown(all?'Kas Bersih Tercatat':'Arus Kas Bersih Periode',f.cash,'Pemasukan − pengeluaran − bagi hasil');
   renderDashboardAnalytics(period,f);
   rrAttentionRender();
   const active=f.selected.filter(x=>!['Selesai','Hold'].includes(x.status));
@@ -176,7 +178,7 @@ function renderDashboard(){
   $('#recentProjects').innerHTML=recent.length?recent.map(p=>'<div class="project-row"><div class="row-main"><strong>'+esc(p.name)+'</strong><span>'+esc(p.client_name)+' • '+esc(p.project_code||'')+'</span></div><div>'+statusPill(p.status)+'<div style="margin-top:5px;text-align:right;font-weight:900">'+money(p.project_value)+'</div></div></div>').join(''):empty(all?'Belum ada proyek aktif.':'Tidak ada proyek pada periode ini.');
   const acts=[];
   state.progress.filter(x=>dashboardInPeriod(x.progress_date,period)).forEach(x=>acts.push({date:x.progress_date,title:(projectById(x.project_id)?.name||'Proyek')+' → '+x.stage,sub:x.notes||'Update progress'}));
-  f.tx.forEach(x=>acts.push({date:x.tx_date,title:(x.type==='income'?'Pemasukan':'Pengeluaran')+' '+money(x.amount),sub:projectById(x.project_id)?.name||''}));
+  f.tx.forEach(x=>acts.push({date:x.tx_date,title:(x.type==='income'?'Pemasukan':'Pengeluaran')+' '+money(x.amount),sub:rrAssetProjectLabel(x)}));
   f.shares.forEach(x=>acts.push({date:x.paid_date,title:'Bagi Hasil '+money(x.amount)+' — '+x.recipient_name,sub:projectById(x.project_id)?.name||''}));
   acts.sort((a,b)=>String(b.date).localeCompare(String(a.date)));
   $('#recentActivity').innerHTML=acts.length?acts.slice(0,8).map(a=>'<div class="activity-row"><div class="row-main"><strong>'+esc(a.title)+'</strong><span>'+esc(a.sub)+'</span></div><span class="muted">'+dateID(a.date)+'</span></div>').join(''):empty('Belum ada aktivitas pada periode ini.');
@@ -223,8 +225,8 @@ $('#projectSearch').oninput=renderProjects;$('#projectStatusFilter').onchange=re
 
 function renderFinance(){
   const f=financeTotals(state.projects,state.transactions,state.profitDistributions);
-  $('#financeSummary').innerHTML=metric('Pemasukan',money(f.income),'Semua proyek')+metric('Pengeluaran',money(f.expense),'Semua proyek')+metric('Bahan',money(f.by.Bahan),'Pengeluaran bahan')+metric('Jasa',money(f.by.Jasa),'Tukang / pemasangan')+metric('Design',money(f.by.Design),'Biaya design')+metric('Bagi Hasil',money(f.distributed),'Laba yang telah dibagikan')+metric('Kas Setelah Bagi Hasil',money(f.cash),'Pemasukan dikurangi biaya dan distribusi laba',f.cash<0?'cash-negative':'cash-current');
-  rrOpsFinanceView();
+  $('#financeSummary').innerHTML=metric('Pemasukan',money(f.income),'Semua proyek')+metric('Pengeluaran',money(f.expense),'Proyek + aset perusahaan')+metric(RR_ASSET_LABEL,money(f.assetExpense),'Global, bukan biaya proyek')+metric('Bahan',money(f.by.Bahan),'Pengeluaran bahan')+metric('Jasa',money(f.by.Jasa),'Tukang / pemasangan')+metric('Design',money(f.by.Design),'Biaya design')+metric('Bagi Hasil',money(f.distributed),'Laba yang telah dibagikan')+metric('Kas Setelah Bagi Hasil',money(f.cash),'Pemasukan dikurangi biaya dan distribusi laba',f.cash<0?'cash-negative':'cash-current');
+  rrOpsFinanceView();rrRenderAssets();
 }
 
 function renderDocuments(){
@@ -251,7 +253,7 @@ function renderProjectDetail(id){
   activeProjectId=id;const p=projectById(id);if(!p)return;const f=financials(id);const tx=state.transactions.filter(x=>x.project_id===id);const progress=state.progress.filter(x=>x.project_id===id);const files=state.files.filter(x=>x.project_id===id);const basts=state.basts.filter(x=>x.project_id===id);const docs=state.documents.filter(x=>x.project_id===id);
   $('#detailTitle').textContent=p.name;$('#detailMeta').textContent=`${p.project_code||''} • ${p.client_name}${p.location?' • '+p.location:''}`;
   const summary=`<div class="detail-summary">${summaryCard('Nilai Proyek',money(p.project_value))}${summaryCard('Pemasukan',money(f.income))}${summaryCard('Pengeluaran',money(f.expense))}${summaryCard('Sisa Tagihan',money(f.receivable))}${summaryCard('Margin Kotor',money(f.margin))}${projectVolumePriceLabel(p)?summaryCard('Volume & Harga Rata-rata',esc(projectVolumePriceLabel(p))):''}</div>`;
-  const tabs=`<div class="detail-tabs"><button class="tab-btn active" data-tab="overview">Overview</button><button class="tab-btn" data-tab="finance">Keuangan</button><button class="tab-btn" data-tab="volume">Volume Pekerjaan</button><button class="tab-btn" data-tab="operations">RAB & Termin</button><button class="tab-btn" data-tab="profit">Bagi Hasil</button><button class="tab-btn" data-tab="design">Design</button><button class="tab-btn" data-tab="progress">Progress</button><button class="tab-btn" data-tab="bast">BAST</button><button class="tab-btn" data-tab="docs">Dokumen</button><button class="tab-btn" data-tab="final">Hasil Akhir</button></div>`;
+  const tabs=`<div class="detail-tabs"><button class="tab-btn active" data-tab="overview">Overview</button><button class="tab-btn" data-tab="finance">Keuangan</button><button class="tab-btn" data-tab="volume">Volume Pekerjaan</button><button class="tab-btn" data-tab="operations">RAB & Termin</button><button class="tab-btn" data-tab="assets">Aset Global</button><button class="tab-btn" data-tab="profit">Bagi Hasil</button><button class="tab-btn" data-tab="design">Design</button><button class="tab-btn" data-tab="progress">Progress</button><button class="tab-btn" data-tab="bast">BAST</button><button class="tab-btn" data-tab="docs">Dokumen</button><button class="tab-btn" data-tab="final">Hasil Akhir</button></div>`;
   const overview=`<section class="tab-pane active" data-pane="overview"><div class="detail-actions">${p.finance_closed_at?'':`<button class="btn primary small" data-action="add-tx" data-id="${id}">+ Transaksi</button>`}<button class="btn ghost small" data-action="update-progress" data-id="${id}">Update Progress</button><button class="btn ghost small" data-action="edit-project" data-id="${id}">Edit Proyek</button></div><div style="display:flex;gap:8px;align-items:center;margin-bottom:15px">${statusPill(p.status)}<strong>${esc(p.status)}</strong></div><h3>Scope Pekerjaan</h3><div class="scope-box">${esc(p.scope||'Belum ada scope.')}</div>${p.notes?`<h3>Catatan Internal</h3><div class="scope-box">${esc(p.notes)}</div>`:''}${p._rrInvalid?'<div class="notice warning">Data tambahan proyek tidak terbaca. Simpanan lama dipertahankan; jangan timpa catatan internal.</div>':''}</section>`;
   const finance=`<section class="tab-pane" data-pane="finance"><div class="detail-actions">${p.finance_closed_at?'<span class="pill done">Tambah, edit, dan hapus transaksi diblokir setelah tutup keuangan</span>':`<button class="btn primary small" data-action="add-tx" data-id="${id}">+ Tambah Transaksi</button>`}</div><div class="expense-split">${expenseBox('Bahan',f.byCat.Bahan)}${expenseBox('Jasa',f.byCat.Jasa)}${expenseBox('Design',f.byCat.Design)}</div>${transactionTable(tx)}</section>`;
   const ai=files.filter(x=>x.file_type==='design_ai'),fix=files.filter(x=>x.file_type==='design_fix');
@@ -262,7 +264,7 @@ function renderProjectDetail(id){
   const docsPane=`<section class="tab-pane" data-pane="docs"><div class="detail-actions"><button class="btn primary small" data-action="new-doc" data-id="${id}" data-type="invoice">Invoice</button><button class="btn ghost small" data-action="new-doc" data-id="${id}" data-type="receipt">Kwitansi</button><button class="btn ghost small" data-action="new-doc" data-id="${id}" data-type="proposal">Proposal</button><button class="btn ghost small" data-action="new-doc" data-id="${id}" data-type="spk">SPK</button></div>${docs.length?docs.map(d=>`<div class="doc-row"><div><strong>${esc(d.doc_number)}</strong><span>${esc(docLabel(d.doc_type))} • ${dateID(d.issued_date)}</span></div><div class="detail-actions"><button class="btn ghost small" data-action="reprint-doc" data-id="${d.id}">Preview</button><button class="btn primary small" data-action="download-doc" data-id="${d.id}">Download PDF</button></div></div>`).join(''):empty('Belum ada dokumen untuk proyek ini.')}</section>`;
   const finals=files.filter(x=>x.file_type==='final_photo');
   const finalPane=`<section class="tab-pane" data-pane="final"><div class="detail-actions"><button class="btn primary small" data-action="upload-file" data-id="${id}" data-type="final_photo">+ Upload Foto Hasil Akhir</button></div><div class="notice">Upload foto hasil akhir proyek dari beberapa sudut. Minimal 1 foto diperlukan sebelum status proyek dapat menjadi Selesai.</div>${fileGrid(finals)}</section>`;
-  $('#projectDetailContent').innerHTML=summary+tabs+overview+finance+renderWorkItemsPane(id)+rrOpsPlanPane(id)+renderProfitSharePane(id)+design+progressPane+bast+docsPane+finalPane;
+  $('#projectDetailContent').innerHTML=summary+tabs+overview+finance+renderWorkItemsPane(id)+rrOpsPlanPane(id)+rrProjectAssetsPane()+renderProfitSharePane(id)+design+progressPane+bast+docsPane+finalPane;
   hydrateFilePreviews(files);
 }
 function summaryCard(l,v){return `<div class="summary-card"><span>${esc(l)}</span><strong>${v}</strong></div>`}
@@ -277,6 +279,7 @@ let editingTransaction=null;
 let transactionSaving=false;
 const deletingTransactions=new Set();
 function transactionActions(x){
+  if(rrIsAssetTx(x))return rrAssetActions(x);
   if(x.type==='distribution')return '<span class="muted">Riwayat bagi hasil</span>';
   const p=projectById(x.project_id);
   if(!p||p.finance_closed_at||p._rrInvalid)return '<span class="muted">Terkunci</span>';
@@ -636,6 +639,9 @@ document.addEventListener('click',async e=>{
   if(a.dataset.action==='open-project'){renderProjectDetail(id);$('#projectDetailDialog').showModal()}
   if(a.dataset.action==='edit-project')openProjectForm(id);
   if(a.dataset.action==='add-tx')openTransaction(id);
+  if(a.dataset.action==='rr-new-asset')rrOpenAsset();
+  if(a.dataset.action==='rr-edit-asset')rrOpenAsset(id);
+  if(a.dataset.action==='rr-delete-asset')await rrDeleteAsset(id);
   if(a.dataset.action==='edit-tx')openEditTransaction(id);
   if(a.dataset.action==='delete-tx')await deleteTransaction(id);
   if(a.dataset.action==='add-work-item')openWorkItemDialog(id);
@@ -670,5 +676,6 @@ $('#rrFinanceReset').onclick=()=>{['rrFinanceQuery','rrFinanceProject','rrFinanc
 $('#rrFinanceExport').onclick=rrOpsExportFinance;$('#rrMonthlyExport').onclick=rrOpsExportMonthly;
 $('#rrDocSearch').oninput=renderDocuments;$('#rrDocType').onchange=renderDocuments;
 $('#rrBackupExport').onclick=rrOpsExportBackup;
+$('#rrAssetForm').onsubmit=rrSaveAsset;
 rrRevisionInit();
 init();
