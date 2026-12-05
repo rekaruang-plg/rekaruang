@@ -1,6 +1,7 @@
 // Operational tools. Existing schema only. No changes to historical finance records.
 const RR_OPS_KEY='rr_ops_defaults_v1';
-const RR_BUDGET_CATS=['Bahan','Jasa','Design',RR_ASSET_CATEGORY,'Lainnya'];
+// Do not read app.js constants at script load time (app.js loads last).
+const RR_BUDGET_CATS=['Bahan','Jasa','Design','Aset Reka Ruang','Lainnya'];
 function rrOpsDefaults(){
   const base={dp:50,progress:20,final:30,warranty:3,targetMargin:30,duration:14};
   try{return {...base,...JSON.parse(localStorage.getItem(RR_OPS_KEY)||'{}')}}catch{return base}
