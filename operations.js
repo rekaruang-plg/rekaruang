@@ -114,7 +114,7 @@ function rrOpsDailyBalances(ledger){
 function rrOpsFinanceView(){
   const ledger=rrOpsFinanceLedger(),balances=rrOpsDailyBalances(ledger);
   rrOpsSetOptions($('#rrFinanceProject'),[[RR_ASSET_FILTER,RR_ASSET_LABEL+' (Global)'],...state.projects.map(p=>[p.id,p.name])],'Semua proyek + global');
-  rrOpsSetOptions($('#rrFinanceCategory'),[...new Set(ledger.map(rrOpsCategory))].sort().map(x=>[x,x]),'Semua kategori');
+  rrOpsSetOptions($('#rrFinanceCategory'),[...new Set([RR_ASSET_LABEL,...ledger.map(rrOpsCategory)])].sort().map(x=>[x,x]),'Semua kategori');
   const filters=rrOpsFinanceFilters();
   if(filters.from&&filters.to&&filters.from>filters.to){$('#rrFinanceInfo').textContent='Rentang tanggal tidak valid.';$('#allTransactionsBody').innerHTML='<tr><td colspan="8">Perbaiki rentang tanggal.</td></tr>';return}
   const list=rrOpsFilteredLedger(ledger,filters,state.projects);
