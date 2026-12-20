@@ -132,11 +132,17 @@ memiliki hak database tetap merupakan pihak tepercaya.
    serta storage bucket `project-files`. Pastikan tidak ada jalur lain yang
    mengekspos proyek, transaksi, agregat, dokumen, atau file private. Views
    terkait harus mengikuti RLS (security_invoker) atau tidak dapat diakses
-   akun aplikasi. Periksa hak role dan security advisor.
+   akun aplikasi. Periksa hak role dan security advisor. Gunakan
+   `inspect_project_privacy.sql` untuk inventaris read-only (hanya metadata,
+   tanpa membaca isi proyek).
 2. Review `migration_project_privacy.sql` terhadap schema aktual. Jalankan
    terlebih dahulu pada lingkungan pengujian/salinan dengan RLS yang sama.
-   Migrasi bersifat atomik, menambah flag private, membiarkan proyek lama
-   tetap Tim, dan menambah policy restrictive (tidak mengganti policy lama).
+   Migrasi bersifat atomik dan tidak menambah/mengubah/menghapus tabel, kolom,
+   atau isi data lama. Status private disimpan sebagai awalan khusus pada
+   kolom `projects.notes` yang sudah tersedia, dengan kepemilikan di
+   `created_by`. Migrasi hanya menambah policy restrictive (tidak mengganti
+   policy lama), trigger penjaga akses tetap, dan RPC kesiapan. Catatan
+   internal, metadata volume, RAB dan bagi hasil tetap dipertahankan.
 3. Uji dengan dua akun berbeda A dan B, bukan menggunakan service_role:
    - Keduanya membuat proyek Tim; keduanya tetap dapat mengakses data Tim.
    - A dan B membuat proyek Private; pemilik bisa membaca/mengedit dan
