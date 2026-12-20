@@ -81,7 +81,7 @@ async function enterApp(){
   renderAll();
   showGate('#appShell');
 }
-function rrCanViewProject(row,userId){return !!userId&&(row.is_private!==true||row.created_by===userId)}
+function rrCanViewProject(row,userId){return !!userId&&(!rrIsPrivateNotes(row.notes)||row.created_by===userId)}
 function rrFilterProjectRows(rows,visibleIds){return (rows||[]).filter(row=>visibleIds.has(row.project_id))}
 async function rrReadAllProjects(){
   const all=[],size=500;
@@ -100,7 +100,7 @@ async function loadData(){
     db.from('basts').select('*').order('created_at',{ascending:false}),
     db.from('documents').select('*').order('created_at',{ascending:false}),
     db.from('company_settings').select('*').eq('id','company').maybeSingle(),
-    db.rpc('rr_project_privacy_ready')
+    db.rpc('rr_project_privacy_notes_ready')
   ];
   const [p,t,pr,f,b,d,s,privacy]=await Promise.all(queries);
   const err=[p,t,pr,f,b,d,s].find(x=>x.error)?.error;if(err)throw err;
@@ -156,7 +156,7 @@ function financials(projectId){
   const p=projectById(projectId);return {income,expense,byCat,receivable:Math.max(0,Number(p?.project_value||0)-income),margin:Number(p?.project_value||0)-expense,cash:income-expense};
 }
 function stagePct(status){if(status==='Hold')return 0;const i=STAGES.indexOf(status);return i<0?0:Math.round((i/(STAGES.length-1))*100)}
-function rrPrivacyPill(p){return p?.is_private===true?'<span class="pill warn">🔒 Private</span>':''}
+function rrPrivacyPill(p){return p?._rrPrivate===true?'<span class="pill warn">🔒 Private</span>':''}
 function statusPill(s){return `<span class="pill ${s==='Selesai'?'done':s==='Pemasangan'?'warn':''}">${esc(s)}</span>`}
 function empty(msg){return `<div class="empty">${esc(msg)}</div>`}
 
@@ -295,7 +295,7 @@ function openProjectForm(id=null){
   rrProjectEditRaw=undefined;
   const p=id?projectById(id):null;if(id&&!p)return alert('Proyek tidak tersedia.');
   const visibility=f.elements.visibility,privateOption=visibility.querySelector('option[value=private]');
-  privateOption.disabled=!privateProjectReady&&!p?.is_private;visibility.disabled=!!id;visibility.value=p?.is_private===true?'private':'shared';
+  privateOption.disabled=!privateProjectReady&&!p?._rrPrivate;visibility.disabled=!!id;visibility.value=p?._rrPrivate===true?'private':'shared';
   $('#projectVisibilityHint').textContent=id?'Akses ditetapkan saat proyek dibuat.':privateProjectReady?'Private termasuk keuangan, progress, desain, BAST dan dokumen.':'Private belum tersedia sampai pengamanan database diaktifkan.';
   if(id){if(p._rrInvalid)return alert('Data internal proyek tidak terbaca. Jangan timpa catatan.');rrProjectEditRaw=p._rrRawNotes;Object.entries(p).forEach(([k,v])=>{if(f.elements[k])f.elements[k].value=v??''});f.elements.id.value=id}
   $('#projectDialog').showModal();
@@ -303,13 +303,13 @@ function openProjectForm(id=null){
 $('#newProjectBtn').onclick=()=>openProjectForm();
 $('#projectForm').onsubmit=async e=>{e.preventDefault();const f=e.currentTarget,fd=Object.fromEntries(new FormData(f).entries());const id=fd.id,visibility=fd.visibility;delete fd.id;delete fd.visibility;fd.project_value=Number(fd.project_value||0);Object.keys(fd).forEach(k=>{if(fd[k]==='')fd[k]=null});try{
   if(id){await rrWriteProject(id,(meta,row)=>{if(meta.close&&Number(fd.project_value)!==Number(row.project_value))throw Error('Nilai proyek terkunci setelah tutup keuangan.');return {meta,text:fd.notes??'',patch:Object.fromEntries(Object.entries(fd).filter(([k])=>k!=='notes'))}},rrProjectEditRaw)}
-  else{if(visibility==='private'){if(!privateProjectReady)throw Error('Proyek private belum tersedia. Tidak ada proyek yang disimpan.');fd.is_private=true;}const {data:num,error:numErr}=await db.rpc('next_document_number',{p_type:'project'});if(numErr)throw numErr;fd.project_code=num;fd.status='Pengajuan';fd.created_by=session.user.id;const {data:p,error}=await db.from('projects').insert(fd).select().single();if(error)throw error;await db.from('project_progress').insert({project_id:p.id,stage:'Pengajuan',progress_date:fd.start_date||today(),notes:'Proyek dibuat / pengajuan masuk.',created_by:session.user.id})}
+  else{if(visibility==='private'&&!privateProjectReady)throw Error('Proyek private belum tersedia. Tidak ada proyek yang disimpan.');fd.notes=rrEncodeNotes(fd.notes,rrEmptyMeta(),visibility==='private');const {data:num,error:numErr}=await db.rpc('next_document_number',{p_type:'project'});if(numErr)throw numErr;fd.project_code=num;fd.status='Pengajuan';fd.created_by=session.user.id;const {data:p,error}=await db.from('projects').insert(fd).select().single();if(error)throw error;await db.from('project_progress').insert({project_id:p.id,stage:'Pengajuan',progress_date:fd.start_date||today(),notes:'Proyek dibuat / pengajuan masuk.',created_by:session.user.id})}
   $('#projectDialog').close();await refresh();toast('Proyek tersimpan')
 }catch(err){alert('Gagal menyimpan proyek: '+err.message)}};
 
 function renderProjectDetail(id){
   activeProjectId=id;const p=projectById(id);if(!p)return;const f=financials(id);const tx=state.transactions.filter(x=>x.project_id===id);const progress=state.progress.filter(x=>x.project_id===id);const files=state.files.filter(x=>x.project_id===id);const basts=state.basts.filter(x=>x.project_id===id);const docs=state.documents.filter(x=>x.project_id===id);
-  $('#detailTitle').textContent=p.name;$('#detailMeta').textContent=`${p.project_code||''} • ${p.client_name}${p.location?' • '+p.location:''}${p.is_private===true?' • 🔒 Private':''}`;
+  $('#detailTitle').textContent=p.name;$('#detailMeta').textContent=`${p.project_code||''} • ${p.client_name}${p.location?' • '+p.location:''}${p._rrPrivate===true?' • 🔒 Private':''}`;
   const summary=`<div class="detail-summary">${summaryCard('Nilai Proyek',money(p.project_value))}${summaryCard('Pemasukan',money(f.income))}${summaryCard('Pengeluaran',money(f.expense))}${summaryCard('Sisa Tagihan',money(f.receivable))}${summaryCard('Margin Kotor',money(f.margin))}${projectVolumePriceLabel(p)?summaryCard('Volume & Harga Rata-rata',esc(projectVolumePriceLabel(p))):''}</div>`;
   const tabs=`<div class="detail-tabs"><button class="tab-btn active" data-tab="overview">Overview</button><button class="tab-btn" data-tab="finance">Keuangan</button><button class="tab-btn" data-tab="volume">Volume Pekerjaan</button><button class="tab-btn" data-tab="operations">RAB & Termin</button><button class="tab-btn" data-tab="profit">Bagi Hasil</button><button class="tab-btn" data-tab="design">Design</button><button class="tab-btn" data-tab="progress">Progress</button><button class="tab-btn" data-tab="bast">BAST</button><button class="tab-btn" data-tab="docs">Dokumen</button><button class="tab-btn" data-tab="final">Hasil Akhir</button></div>`;
   const overview=`<section class="tab-pane active" data-pane="overview"><div class="detail-actions">${p.finance_closed_at?'':`<button class="btn primary small" data-action="add-tx" data-id="${id}">+ Transaksi</button>`}<button class="btn ghost small" data-action="update-progress" data-id="${id}">Update Progress</button><button class="btn ghost small" data-action="edit-project" data-id="${id}">Edit Proyek</button></div><div style="display:flex;gap:8px;align-items:center;margin-bottom:15px">${statusPill(p.status)}<strong>${esc(p.status)}</strong></div><h3>Scope Pekerjaan</h3><div class="scope-box">${esc(p.scope||'Belum ada scope.')}</div>${p.notes?`<h3>Catatan Internal</h3><div class="scope-box">${esc(p.notes)}</div>`:''}${p._rrInvalid?'<div class="notice warning">Data tambahan proyek tidak terbaca. Simpanan lama dipertahankan; jangan timpa catatan internal.</div>':''}</section>`;
