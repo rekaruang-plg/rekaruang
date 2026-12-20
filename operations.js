@@ -168,7 +168,7 @@ function rrOpsSaveDefaults(form){
 function rrOpsRenderDefaults(){const f=$('#rrOpsDefaultsForm');for(const [k,v] of Object.entries(rrOpsDefaults()))if(f.elements[k])f.elements[k].value=v}
 function rrOpsExportBackup(){
   if(!confirm('Unduh salinan data yang sedang dimuat? File berisi data bisnis dan client. Simpan di tempat aman. Tidak termasuk file lampiran atau backup database penuh.'))return;
-  const data={exported_at:new Date().toISOString(),projects:state.projects.map(p=>{const {_rrMeta,_rrRawNotes,_rrInvalid,finance_closed_at,finance_close_income,finance_close_expense,finance_close_profit,...rest}=p;return {...rest,notes:_rrRawNotes}}),transactions:state.transactions,progress:state.progress,files:state.files,basts:state.basts,documents:state.documents,settings:state.settings};
+  const data={exported_at:new Date().toISOString(),projects:state.projects.map(p=>{const {_rrMeta,_rrRawNotes,_rrInvalid,_rrPrivate,finance_closed_at,finance_close_income,finance_close_expense,finance_close_profit,...rest}=p;return {...rest,notes:_rrRawNotes}}),transactions:state.transactions,progress:state.progress,files:state.files,basts:state.basts,documents:state.documents,settings:state.settings};
   rrOpsDownload('Reka-Ruang-Salinan-Data-'+dashboardLocalDate()+'.json',JSON.stringify(data,null,2),'application/json');
 }
 document.addEventListener('submit',e=>{if(e.target.id==='rrOpsPlanForm'){e.preventDefault();rrOpsSavePlan(e.target)}if(e.target.id==='rrOpsAddendumForm'){e.preventDefault();rrOpsSaveAddendum(e.target)}if(e.target.id==='rrOpsDefaultsForm'){e.preventDefault();rrOpsSaveDefaults(e.target)}});
