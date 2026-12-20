@@ -1,28 +1,34 @@
 // Compatibility storage: existing projects.notes only; no new columns or tables.
+const RR_PRIVATE_NOTES_PREFIX='[RR_PRIVATE_PROJECT_V1]\n';
+function rrIsPrivateNotes(raw){return typeof raw==='string'&&raw.startsWith(RR_PRIVATE_NOTES_PREFIX)}
 const RR_META_MARKER='\n\n--- REKA_RUANG_INTERNAL_V1 ---\n';
 function rrEmptyMeta(){return {v:1,workItems:[],profitDistributions:[],close:null}}
 function rrDecodeNotes(raw){
-  const text=String(raw??''),at=text.lastIndexOf(RR_META_MARKER);
-  if(at<0)return {text,meta:rrEmptyMeta(),invalid:false};
+  const isPrivate=rrIsPrivateNotes(raw);
+  const text=isPrivate?raw.slice(RR_PRIVATE_NOTES_PREFIX.length):String(raw??'');
+  const at=text.lastIndexOf(RR_META_MARKER);
+  if(at<0)return {text,meta:rrEmptyMeta(),invalid:false,isPrivate};
   try{
     const meta=JSON.parse(text.slice(at+RR_META_MARKER.length));
     if(meta?.v!==1||!Array.isArray(meta.workItems)||!Array.isArray(meta.profitDistributions)||!(meta.close===null||typeof meta.close==='object'))throw Error('Format tidak valid');
-    return {text:text.slice(0,at),meta,invalid:false};
-  }catch{return {text,meta:rrEmptyMeta(),invalid:true}}
+    return {text:text.slice(0,at),meta,invalid:false,isPrivate};
+  }catch{return {text,meta:rrEmptyMeta(),invalid:true,isPrivate}}
 }
-function rrEncodeNotes(text,meta){
+function rrEncodeNotes(text,meta,isPrivate=false){
   const plain=String(text??'');
-  return meta.workItems.length||meta.profitDistributions.length||meta.close||meta.operations
-    ?plain+RR_META_MARKER+JSON.stringify(meta):plain||null;
+  if(rrIsPrivateNotes(plain))throw Error('Awalan catatan ini khusus sistem. Hapus awalan tersebut terlebih dahulu.');
+  const content=meta.workItems.length||meta.profitDistributions.length||meta.close||meta.operations
+    ?plain+RR_META_MARKER+JSON.stringify(meta):plain;
+  return isPrivate?RR_PRIVATE_NOTES_PREFIX+content:content||null;
 }
 function rrHydrateProjects(projects){
   state.workItems=[];state.profitDistributions=[];
   return projects.map(row=>{
-    const {text,meta,invalid}=rrDecodeNotes(row.notes);
+    const {text,meta,invalid,isPrivate}=rrDecodeNotes(row.notes);
     state.workItems.push(...meta.workItems.map(x=>({...x,project_id:row.id})));
     state.profitDistributions.push(...meta.profitDistributions.map(x=>({...x,project_id:row.id})));
     const c=meta.close;
-    return {...row,notes:text,_rrRawNotes:row.notes??null,_rrMeta:meta,_rrInvalid:invalid,
+    return {...row,notes:text,_rrPrivate:isPrivate,_rrRawNotes:row.notes??null,_rrMeta:meta,_rrInvalid:invalid,
       finance_closed_at:c?.at??null,finance_close_income:c?.income??null,finance_close_expense:c?.expense??null,finance_close_profit:c?.profit??null};
   });
 }
@@ -30,15 +36,16 @@ function rrMatchNotes(query,raw){return raw===null?query.is('notes',null):query.
 async function rrGetProject(id){
   const {data,error}=await db.from('projects').select('*').eq('id',id).single();
   if(error)throw error;
+  if(!rrCanViewProject(data,session?.user?.id))throw Error('Proyek tidak tersedia untuk akun ini.');
   const decoded=rrDecodeNotes(data.notes);
   if(decoded.invalid)throw Error('Catatan internal versi ini tidak terbaca. Jangan timpa data; hubungi pengelola sistem.');
   return {row:data,...decoded};
 }
 async function rrWriteProject(id,mutate,expectedRaw){
-  const {row,text,meta}=await rrGetProject(id);
+  const {row,text,meta,isPrivate}=await rrGetProject(id);
   if(expectedRaw!==undefined&&row.notes!==expectedRaw)throw Error('Data proyek berubah di perangkat lain. Muat ulang lalu coba lagi.');
   const next=await mutate(meta,row,text);
-  const patch={...next.patch,notes:rrEncodeNotes(next.text??text,next.meta??meta)};
+  const patch={...next.patch,notes:rrEncodeNotes(next.text??text,next.meta??meta,isPrivate)};
   let q=db.from('projects').update(patch).eq('id',id);
   q=rrMatchNotes(q,row.notes??null);
   // Prevent stale status/value from being used when closing or distributing profit.
