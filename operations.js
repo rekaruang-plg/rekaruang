@@ -137,7 +137,7 @@ function rrOpsExportFinance(){
   rrOpsDownload('Reka-Ruang-Transaksi-'+dashboardLocalDate()+'.csv','\uFEFF'+data.map(r=>r.map(rrOpsCsvCell).join(';')).join('\r\n'),'text/csv;charset=utf-8');
 }
 function rrOpsRenderKanban(list){
-  return '<div class="ops-kanban">'+ALL_STATUSES.map(stage=>'<section class="ops-kanban-column"><h3>'+esc(stage)+' <span class="muted">('+list.filter(p=>p.status===stage).length+')</span></h3>'+list.filter(p=>p.status===stage).map(p=>'<button class="ops-kanban-card" data-action="open-project" data-id="'+esc(p.id)+'"><strong>'+esc(p.name)+'</strong><small>'+esc(p.client_name||'')+'</small><b>'+money(p.project_value)+'</b><small>'+ (rrOpsPlan(p).deadline?'Target '+dateID(rrOpsPlan(p).deadline):'Target belum diisi')+'</small></button>').join('')+'</section>').join('')+'</div>';
+  return '<div class="ops-kanban">'+ALL_STATUSES.map(stage=>'<section class="ops-kanban-column"><h3>'+esc(stage)+' <span class="muted">('+list.filter(p=>p.status===stage).length+')</span></h3>'+list.filter(p=>p.status===stage).map(p=>'<button class="ops-kanban-card" data-action="open-project" data-id="'+esc(p.id)+'"><strong>'+esc(p.name)+rrPrivacyPill(p)+'</strong><small>'+esc(p.client_name||'')+'</small><b>'+money(p.project_value)+'</b><small>'+ (rrOpsPlan(p).deadline?'Target '+dateID(rrOpsPlan(p).deadline):'Target belum diisi')+'</small></button>').join('')+'</section>').join('')+'</div>';
 }
 function rrOpsDocumentList(){
   const q=$('#rrDocSearch').value.trim().toLowerCase(),type=$('#rrDocType').value;
