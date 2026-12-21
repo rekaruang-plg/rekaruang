@@ -24,10 +24,10 @@ function rrPriceRender(){
 }
 function rrPriceEdit(index){
   const form=$('#rrPriceForm'),x=rrPriceLoad()[index];if(!x)return;
-  form.elements.index.value=index;form.elements.name.value=x.name;form.elements.unit.value=x.unit;form.elements.rate.value=x.rate;
+  form.elements.index.value=index;form.elements.name.value=x.name;form.elements.unit.value=x.unit;rrRupiahSet(form.elements.rate,x.rate);
 }
 function rrPriceSave(form){
-  const fd=Object.fromEntries(new FormData(form).entries()),item={name:String(fd.name||'').trim(),unit:fd.unit,rate:Number(fd.rate)};
+  const fd=rrRupiahFormValues(form);if(!fd)return;const item={name:String(fd.name||'').trim(),unit:fd.unit,rate:Number(fd.rate)};
   if(!rrPriceValid(item))return alert('Periksa nama, satuan dan harga.');
   const list=rrPriceLoad();if(fd.index==='')list.push(item);else if(list[Number(fd.index)])list[Number(fd.index)]=item;else return alert('Harga tidak ditemukan.');
   try{localStorage.setItem(RR_PRICE_KEY,JSON.stringify(list));form.reset();form.elements.index.value='';rrPriceRender();rrCalcRender();toast('Pricelist browser tersimpan')}catch(e){alert('Gagal menyimpan pricelist: '+e.message)}
@@ -37,20 +37,20 @@ function rrPriceRemove(index){
   list.splice(index,1);localStorage.setItem(RR_PRICE_KEY,JSON.stringify(list));$('#rrPriceForm').reset();$('#rrPriceForm').elements.index.value='';rrPriceRender();rrCalcRender();
 }
 function rrCalcRender(){
-  const f=$('#rrCalcForm');try{const x=rrPriceCalc(f.elements.rate.value,f.elements.material.value,f.elements.edging.checked,f.elements.sheet.checked,f.elements.volume.value);$('#rrCalcResult').textContent=money(x.unit)+' / satuan • Total '+money(x.total)}catch{$('#rrCalcResult').textContent='Masukkan harga dan volume yang valid.'}
+  const f=$('#rrCalcForm');try{const x=rrPriceCalc(rrRupiahValue(f.elements.rate),f.elements.material.value,f.elements.edging.checked,f.elements.sheet.checked,f.elements.volume.value);$('#rrCalcResult').textContent=money(x.unit)+' / satuan • Total '+money(x.total)}catch{$('#rrCalcResult').textContent='Masukkan harga dan volume yang valid.'}
 }
 function rrCalcApply(){
   const f=$('#rrCalcForm'),id=f.elements.project_id.value,project=projectById(id);
   if(!project||project.finance_closed_at||project._rrInvalid)return alert('Pilih proyek yang masih terbuka.');
   try{
-    const x=rrPriceCalc(f.elements.rate.value,f.elements.material.value,f.elements.edging.checked,f.elements.sheet.checked,f.elements.volume.value);
+    const x=rrPriceCalc(rrRupiahValue(f.elements.rate),f.elements.material.value,f.elements.edging.checked,f.elements.sheet.checked,f.elements.volume.value);
     const preset=f.elements.preset.value===''?null:rrPriceLoad()[Number(f.elements.preset.value)],unit=preset?.unit||f.elements.unit.value;
     if(unit==='unit')return alert('Harga per unit hanya dapat dihitung di kalkulator. Rincian proyek saat ini mendukung m lari dan m².');
     if(unit==='m lari'&&preset&&!isKitchenWork(preset.name))return alert('Rincian meter lari saat ini hanya mendukung Kitchen Set Atas/Bawah standar.');
     openWorkItemDialog(id);const w=$('#workItemForm');
     if(preset){if([...w.elements.work_name.options].some(o=>o.value===preset.name))w.elements.work_name.value=preset.name;else{w.elements.work_name.value='Pekerjaan Custom';w.elements.custom_work_name.value=preset.name}}
     if(unit==='m²')w.elements.measurement_mode.value='area';else w.elements.measurement_mode.value='kitchen_standard';
-    w.elements.unit_price.value=x.unit;w.elements.material_spec.value=[f.elements.material.selectedOptions[0].textContent,f.elements.edging.checked?'Full edging':'',f.elements.sheet.checked?'Taco Sheet dalam':''].filter(Boolean).join(' • ');
+    rrRupiahSet(w.elements.unit_price,x.unit);w.elements.material_spec.value=[f.elements.material.selectedOptions[0].textContent,f.elements.edging.checked?'Full edging':'',f.elements.sheet.checked?'Taco Sheet dalam':''].filter(Boolean).join(' • ');
     updateVolumePreview();
     toast('Harga disalin. Isi ukuran sebenarnya dan cek satuan sebelum simpan.');
   }catch(e){alert(e.message)}
@@ -120,7 +120,7 @@ function rrDocumentNotice(d){
 }
 function rrRevisionInit(){
   const form=$('#rrCalcForm');form.oninput=rrCalcRender;
-  $('#rrCalcPreset').onchange=()=>{const v=$('#rrCalcPreset').value,x=v===''?null:rrPriceLoad()[Number(v)];if(x){form.elements.rate.value=x.rate;form.elements.unit.value=x.unit}form.elements.unit.disabled=!!x;rrCalcRender()};
+  $('#rrCalcPreset').onchange=()=>{const v=$('#rrCalcPreset').value,x=v===''?null:rrPriceLoad()[Number(v)];if(x){rrRupiahSet(form.elements.rate,x.rate);form.elements.unit.value=x.unit}form.elements.unit.disabled=!!x;rrCalcRender()};
   $('#rrCalcApply').onclick=rrCalcApply;
   $('#rrPriceForm').onsubmit=e=>{e.preventDefault();rrPriceSave(e.currentTarget)};
   $('#rrPriceReset').onclick=()=>{$('#rrPriceForm').reset();$('#rrPriceForm').elements.index.value=''};
