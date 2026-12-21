@@ -167,3 +167,11 @@ Tes tersebut memakai mock untuk mensimulasikan dua akun dan tidak menggantikan
 uji isolasi RLS/Storage pada database asli. Jangan mengaktifkan fitur sebelum
 uji database dan keamanan berhasil.
 
+
+
+## Format input rupiah
+
+Kolom nominal rupiah menampilkan pemisah ribuan Indonesia saat diketik (contoh 12.500.000). Saat form dibaca, `rrRupiahFormValues` mengembalikan string angka polos sehingga logika yang sudah ada tetap mengonversinya ke angka numerik. Nilai database, metadata dan penyimpanan browser tetap menggunakan format lama. Kolom ukuran, volume, persentase, jumlah unit, nomor telepon dan tanggal tidak ikut diformat. Addendum tetap dapat bernilai negatif; kolom opsional yang kosong tetap kosong/null. Validasi nilai minimum dan kelipatan sebelumnya dipertahankan. Tidak diperlukan migrasi database.
+
+Tes: `node --test tests/project-privacy.test.cjs tests/rupiah-input.test.cjs`.
+

@@ -4,20 +4,33 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 const path=require('node:path');
 const root=path.resolve(__dirname,'..');
-const scripts=['features.js','dashboard-analytics.js','operations.js','revision.js','app.js'];
+const scripts=['rupiah.js','features.js','dashboard-analytics.js','operations.js','revision.js','app.js'];
 function build(){
   const nodes=new Map(),alerts=[],writes=[];
+  const moneyFields={
+    '#projectForm':{project_value:{rupiahMin:'0',rupiahStep:'1000'}},
+    '#transactionForm':{amount:{rupiahMin:'1',rupiahStep:'1'}},
+    '#docForm':{amount:{}},
+    '#workItemForm':{unit_price:{rupiahMin:'0'},estimated_cost:{rupiahMin:'0'}},
+    '#rrPriceForm':{rate:{rupiahMin:'0'}},
+    '#rrCalcForm':{rate:{rupiahMin:'0'}},
+    '#rrOpsAddendumForm':{delta:{rupiah:'signed'}},
+    '#rrOpsPlanForm':Object.fromEntries(['Bahan','Jasa','Design','Aset Reka Ruang','Lainnya'].map(k=>['budget_'+k,{rupiahMin:'0'}]))
+  };
   function node(key){
     if(nodes.has(key))return nodes.get(key);
     const el={value:'',disabled:false,open:false,innerHTML:'',textContent:'',dataset:{},style:{},options:[],
-      classList:{add(){},remove(){},toggle(){}},addEventListener(){},querySelector:s=>node(key+' '+s),querySelectorAll:()=>[],
+      classList:{add(){},remove(){},toggle(){}},addEventListener(){},querySelector:s=>node(key+' '+s),querySelectorAll:selector=>selector==='input[data-rupiah]'?Object.entries(moneyFields[key]||{}).map(([name,attrs])=>{
+        const field=el.elements[name];field.name=name;field.dataset={rupiah:'unsigned',...attrs};return field;
+      }):[],
+      setCustomValidity(message){this.validityMessage=message},reportValidity(){return !this.validityMessage},
       getContext(){return {clearRect(){},fillRect(){}}},showModal(){this.open=true},close(){this.open=false},reset(){for(const n of Object.values(this.elements)){n.value='';n.disabled=false}},
       elements:new Proxy({},{get(o,k){if(typeof k==='symbol')return o[k];return o[k]??(o[k]=node(key+' field '+k))}})};
     nodes.set(key,el);return el;
   }
   const context=vm.createContext({console,document:{querySelector:node,querySelectorAll:()=>[],addEventListener(){}},
     window:{},localStorage:{getItem:()=>null},location:{reload(){}},alert:m=>alerts.push(m),
-    setTimeout(){},FormData:class{constructor(form){this.form=form}entries(){return Object.entries(this.form.elements).filter(([,v])=>!v.disabled).map(([k,v])=>[k,v.value])}},
+    setTimeout(){},confirm:()=>true,FormData:class{constructor(form){this.form=form}entries(){return Object.entries(this.form.elements).filter(([,v])=>!v.disabled).map(([k,v])=>[k,v.value])}},
     mock:{writes,alerts,ready:true,projects:[{id:'team',name:'Tim',notes:null,created_by:'a'},{id:'a-private',name:'Pribadi A',notes:'[RR_PRIVATE_PROJECT_V1]\nCatatan A',created_by:'a'},{id:'b-private',name:'Pribadi B',notes:'[RR_PRIVATE_PROJECT_V1]\nCatatan B',created_by:'b'}]}
   });
   const run=code=>vm.runInContext(code,context);
@@ -118,4 +131,39 @@ test('migration uses existing fields, never creates tables, columns or updates h
   assert.doesNotMatch(sql,/\b(?:create\s+table|alter\s+table|drop\s+table|update\s+public\.projects)\b/i);
   assert.match(sql,/RR_PRIVATE_PROJECT_V1/);assert.match(sql,/created_by=\(select auth.uid\(\)\)/);
   assert.match(sql,/as restrictive for all to public/i);assert.match(sql,/rr_project_privacy_notes_ready/i);
+});
+
+test('project and transaction submitters send actual numbers after grouping',async()=>{
+  const {run,node,writes}=build();await run('loadData()');
+  run('openProjectForm()');
+  let form=node('#projectForm');form.elements.project_value.value='12.500.000';form.elements.name.value='Format';
+  await form.onsubmit({preventDefault(){},currentTarget:form});
+  assert.equal(writes.find(x=>x.table==='projects').payload.project_value,12500000);
+  run('openTransaction("team")');
+  form=node('#transactionForm');form.elements.amount.value='1.250.500';form.elements.type.value='expense';form.elements.expense_category.value='Bahan';form.elements.description.value='Dummy';form.elements.tx_date.value='2026-12-21';
+  await form.onsubmit({preventDefault(){},currentTarget:form});
+  assert.equal(writes.find(x=>x.table==='transactions').payload.amount,1250500);
+});
+test('document submitter writes amount as number in column and snapshot',async()=>{
+  const {run,node,writes}=build();await run('loadData()');
+  run('rrGuardDocument=async()=>{};downloadDocObject=async()=>{}');
+  const f=node('#docForm');f.elements.project_id.value='team';f.elements.doc_type.value='invoice';f.elements.issued_date.value='2026-12-21';f.elements.amount.value='2.500.000';
+  await f.onsubmit({preventDefault(){},currentTarget:f,submitter:{dataset:{docMode:'download'}}});
+  const d=writes.find(x=>x.table==='documents').payload;
+  assert.equal(d.amount,2500000);assert.equal(d.content.amount,2500000);
+});
+test('RAB and work item data preserve numeric values and blank optional amounts',async()=>{
+  const {run,node,writes}=build();await run('loadData()');
+  run('openWorkItemDialog("team")');
+  const f=node('#workItemForm');f.elements.project_id.value='team';f.elements.work_name.value='Kitchen Set Atas';f.elements.measurement_mode.value='kitchen_standard';f.elements.length_cm.value='123.45';f.elements.width_cm.value='';f.elements.quantity.value='1';f.elements.unit_price.value='1.800.000';f.elements.estimated_cost.value='';
+  run('rrId=()=>"test-item"');
+  await run('submitWorkItem({preventDefault(){},currentTarget:$("#workItemForm")})');
+  const raw=writes.find(x=>x.table==='projects').payload.notes;
+  const item=JSON.parse(run('JSON.stringify(rrDecodeNotes('+JSON.stringify(raw)+').meta.workItems[0])'));
+  assert.equal(item.unit_price,1800000);assert.equal(item.estimated_cost,null);assert.equal(item.length_cm,123.45);
+  const plan=node('#rrOpsPlanForm');plan.querySelectorAll('input[data-rupiah]');plan.dataset.project='team';plan.elements.budget_Bahan.value='5.000.000';plan.elements.term_0.value='50';plan.elements.term_1.value='20';plan.elements.term_2.value='30';plan.elements.warranty.value='3';
+  await run('rrOpsSavePlan($("#rrOpsPlanForm"))');
+  const notes=writes.filter(x=>x.table==='projects').at(-1).payload.notes;
+  const budget=JSON.parse(run('JSON.stringify(rrDecodeNotes('+JSON.stringify(notes)+').meta.operations.budget)'));
+  assert.equal(budget.Bahan,5000000);assert.equal(budget.Jasa,null);
 });

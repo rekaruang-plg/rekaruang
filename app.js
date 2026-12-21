@@ -298,10 +298,10 @@ function openProjectForm(id=null){
   privateOption.disabled=!privateProjectReady&&!p?._rrPrivate;visibility.disabled=!!id;visibility.value=p?._rrPrivate===true?'private':'shared';
   $('#projectVisibilityHint').textContent=id?'Akses ditetapkan saat proyek dibuat.':privateProjectReady?'Private termasuk keuangan, progress, desain, BAST dan dokumen.':'Private belum tersedia sampai pengamanan database diaktifkan.';
   if(id){if(p._rrInvalid)return alert('Data internal proyek tidak terbaca. Jangan timpa catatan.');rrProjectEditRaw=p._rrRawNotes;Object.entries(p).forEach(([k,v])=>{if(f.elements[k])f.elements[k].value=v??''});f.elements.id.value=id}
-  $('#projectDialog').showModal();
+  rrRupiahRefreshStored(f);$('#projectDialog').showModal();
 }
 $('#newProjectBtn').onclick=()=>openProjectForm();
-$('#projectForm').onsubmit=async e=>{e.preventDefault();const f=e.currentTarget,fd=Object.fromEntries(new FormData(f).entries());const id=fd.id,visibility=fd.visibility;delete fd.id;delete fd.visibility;fd.project_value=Number(fd.project_value||0);Object.keys(fd).forEach(k=>{if(fd[k]==='')fd[k]=null});try{
+$('#projectForm').onsubmit=async e=>{e.preventDefault();const f=e.currentTarget,fd=rrRupiahFormValues(f);if(!fd)return;const id=fd.id,visibility=fd.visibility;delete fd.id;delete fd.visibility;fd.project_value=Number(fd.project_value||0);if(!Number.isSafeInteger(fd.project_value)||fd.project_value<0)return alert('Nilai proyek harus rupiah bulat nonnegatif.');Object.keys(fd).forEach(k=>{if(fd[k]==='')fd[k]=null});try{
   if(id){await rrWriteProject(id,(meta,row)=>{if(meta.close&&Number(fd.project_value)!==Number(row.project_value))throw Error('Nilai proyek terkunci setelah tutup keuangan.');return {meta,text:fd.notes??'',patch:Object.fromEntries(Object.entries(fd).filter(([k])=>k!=='notes'))}},rrProjectEditRaw)}
   else{if(visibility==='private'&&!privateProjectReady)throw Error('Proyek private belum tersedia. Tidak ada proyek yang disimpan.');fd.notes=rrEncodeNotes(fd.notes,rrEmptyMeta(),visibility==='private');const {data:num,error:numErr}=await db.rpc('next_document_number',{p_type:'project'});if(numErr)throw numErr;fd.project_code=num;fd.status='Pengajuan';fd.created_by=session.user.id;const {data:p,error}=await db.from('projects').insert(fd).select().single();if(error)throw error;await db.from('project_progress').insert({project_id:p.id,stage:'Pengajuan',progress_date:fd.start_date||today(),notes:'Proyek dibuat / pengajuan masuk.',created_by:session.user.id})}
   $('#projectDialog').close();await refresh();toast('Proyek tersimpan')
@@ -323,7 +323,7 @@ function renderProjectDetail(id){
   const finals=files.filter(x=>x.file_type==='final_photo');
   const finalPane=`<section class="tab-pane" data-pane="final"><div class="detail-actions"><button class="btn primary small" data-action="upload-file" data-id="${id}" data-type="final_photo">+ Upload Foto Hasil Akhir</button></div><div class="notice">Upload foto hasil akhir proyek dari beberapa sudut. Minimal 1 foto diperlukan sebelum status proyek dapat menjadi Selesai.</div>${fileGrid(finals)}</section>`;
   $('#projectDetailContent').innerHTML=summary+tabs+overview+finance+renderWorkItemsPane(id)+rrOpsPlanPane(id)+renderProfitSharePane(id)+design+progressPane+bast+docsPane+finalPane;
-  hydrateFilePreviews(files);
+  rrRupiahRefreshStored($('#projectDetailContent'));hydrateFilePreviews(files);
 }
 function summaryCard(l,v){return `<div class="summary-card"><span>${esc(l)}</span><strong>${v}</strong></div>`}
 function expenseBox(c,v){return `<div class="expense-box"><span>${esc(c)}</span><strong>${money(v)}</strong></div>`}
@@ -360,7 +360,7 @@ function openTransaction(id,tx=null){
   }
   $('#transactionDialogTitle').textContent=tx?'Edit Transaksi':'Tambah Transaksi';
   f.querySelector('[type=submit]').textContent=tx?'Simpan Perubahan':'Simpan';
-  toggleTxCategory();$('#transactionDialog').showModal();
+  rrRupiahRefreshStored(f);toggleTxCategory();$('#transactionDialog').showModal();
 }
 function openEditTransaction(id){
   const tx=state.transactions.find(x=>x.id===id);
@@ -395,7 +395,7 @@ async function reloadAfterTransaction(message){
 }
 $('#transactionForm').onsubmit=async e=>{
   e.preventDefault();if(transactionSaving)return;
-  const form=e.currentTarget,fd=Object.fromEntries(new FormData(form).entries()),old=editingTransaction;
+  const form=e.currentTarget,fd=rrRupiahFormValues(form),old=editingTransaction;if(!fd)return;
   const projectId=old?old.project_id:fd.project_id;
   if(!projectId)return alert('Proyek tidak ditemukan.');
   const button=form.querySelector('[type=submit]');
@@ -523,22 +523,22 @@ async function openDocBuilder(id,type){
   if(type==='invoice')html=`
     <label>Tanggal Invoice<input class="input" name="issued_date" type="date" value="${today()}" required></label>
     <label>Jatuh Tempo<input class="input" name="due_date" type="date" value="${today()}" required></label>
-    <label>Nominal Tagihan (Rp)<input class="input" name="amount" type="number" value="${fin.receivable}" required></label>
+    <label>Nominal Tagihan (Rp)<input class="input" name="amount" type="text" inputmode="numeric" data-rupiah="unsigned" autocomplete="off" value="${fin.receivable}" required></label>
     <label>Termin<input class="input" name="term" value="Down Payment / Progress / Pelunasan"></label>
     <label class="span-2">Referensi SPK<input class="input" name="reference" value="${esc(spk?.doc_number||'')}"></label>
     <label class="span-2">Keterangan<textarea class="input" name="description" rows="3">Pembayaran proyek ${esc(p.name)}</textarea></label>
     <label class="span-2">Catatan<textarea class="input" name="notes" rows="2">Mohon mengirimkan bukti pembayaran setelah transfer.</textarea></label>`;
   else if(type==='receipt')html=`
     <label>Tanggal Kwitansi<input class="input" name="issued_date" type="date" value="${today()}" required></label>
-    <label>Nominal Diterima (Rp)<input class="input" name="amount" type="number" value="${Number(income?.amount||0)}" required></label>
+    <label>Nominal Diterima (Rp)<input class="input" name="amount" type="text" inputmode="numeric" data-rupiah="unsigned" autocomplete="off" value="${Number(income?.amount||0)}" required></label>
     <label>Sudah Terima Dari<input class="input" name="received_from" value="${esc(p.client_name||'')}" required></label>
     <label>Jenis Pembayaran<input class="input" name="term" value="DP / Progress / Pelunasan"></label>
     <label class="span-2">Referensi SPK<input class="input" name="reference" value="${esc(spk?.doc_number||'')}"></label>
     <label class="span-2">Untuk Pembayaran<textarea class="input" name="description" rows="3">Pembayaran pekerjaan ${esc(p.name)}</textarea></label>
     <label class="span-2">Catatan<textarea class="input" name="notes" rows="2">Kwitansi ini digunakan sebagai bukti pembayaran setelah dana diterima.</textarea></label>`;
-  else if(type==='proposal')html=`<label>Tanggal<input class="input" name="issued_date" type="date" value="${today()}" required></label><label>Berlaku Sampai<input class="input" name="valid_until" type="date"></label><label>Nilai Penawaran (Rp)<input class="input" name="amount" type="number" value="${p.project_value}" required></label><label class="span-2">Scope<textarea class="input" name="scope" rows="5">${esc(p.scope||'')}</textarea></label><label class="span-2">Syarat Pembayaran<textarea class="input" name="payment_terms" rows="4">DP sesuai kesepakatan setelah persetujuan penawaran. Pembayaran berikutnya mengikuti progress pekerjaan dan pelunasan pada serah terima.</textarea></label><label class="span-2">Catatan<textarea class="input" name="notes" rows="3">Perubahan pekerjaan di luar scope akan dikonfirmasi terlebih dahulu kepada client.</textarea></label>`;
-  else html=`<label>Tanggal<input class="input" name="issued_date" type="date" value="${today()}" required></label><label>Nilai Pekerjaan (Rp)<input class="input" name="amount" type="number" value="${p.project_value}" required></label><label>Durasi Pekerjaan<input class="input" name="duration" value="${esc(defaults.duration+' hari / sesuai kesepakatan')}"></label><label>Garansi<input class="input" name="warranty" value="${esc(ops.warranty+' bulan setelah serah terima')}"></label><label class="span-2">Lokasi<input class="input" name="location" value="${esc(p.location||'')}"></label><label class="span-2">Scope<textarea class="input" name="scope" rows="5">${esc(p.scope||'')}</textarea></label><label class="span-2">Termin Pembayaran<textarea class="input" name="payment_terms" rows="4">Pembayaran mengikuti termin yang telah disepakati. Pelunasan dilakukan pada saat serah terima pekerjaan.</textarea></label><label class="span-2">Ketentuan Tambahan<textarea class="input" name="notes" rows="3">Perubahan desain, material, atau scope setelah pekerjaan berjalan dapat memengaruhi biaya dan waktu pengerjaan.</textarea></label>`;
-  $('#docFormFields').innerHTML=html;rrOpsEnhanceDocForm(p,type);$('#docDialog').showModal();
+  else if(type==='proposal')html=`<label>Tanggal<input class="input" name="issued_date" type="date" value="${today()}" required></label><label>Berlaku Sampai<input class="input" name="valid_until" type="date"></label><label>Nilai Penawaran (Rp)<input class="input" name="amount" type="text" inputmode="numeric" data-rupiah="unsigned" autocomplete="off" value="${p.project_value}" required></label><label class="span-2">Scope<textarea class="input" name="scope" rows="5">${esc(p.scope||'')}</textarea></label><label class="span-2">Syarat Pembayaran<textarea class="input" name="payment_terms" rows="4">DP sesuai kesepakatan setelah persetujuan penawaran. Pembayaran berikutnya mengikuti progress pekerjaan dan pelunasan pada serah terima.</textarea></label><label class="span-2">Catatan<textarea class="input" name="notes" rows="3">Perubahan pekerjaan di luar scope akan dikonfirmasi terlebih dahulu kepada client.</textarea></label>`;
+  else html=`<label>Tanggal<input class="input" name="issued_date" type="date" value="${today()}" required></label><label>Nilai Pekerjaan (Rp)<input class="input" name="amount" type="text" inputmode="numeric" data-rupiah="unsigned" autocomplete="off" value="${p.project_value}" required></label><label>Durasi Pekerjaan<input class="input" name="duration" value="${esc(defaults.duration+' hari / sesuai kesepakatan')}"></label><label>Garansi<input class="input" name="warranty" value="${esc(ops.warranty+' bulan setelah serah terima')}"></label><label class="span-2">Lokasi<input class="input" name="location" value="${esc(p.location||'')}"></label><label class="span-2">Scope<textarea class="input" name="scope" rows="5">${esc(p.scope||'')}</textarea></label><label class="span-2">Termin Pembayaran<textarea class="input" name="payment_terms" rows="4">Pembayaran mengikuti termin yang telah disepakati. Pelunasan dilakukan pada saat serah terima pekerjaan.</textarea></label><label class="span-2">Ketentuan Tambahan<textarea class="input" name="notes" rows="3">Perubahan desain, material, atau scope setelah pekerjaan berjalan dapat memengaruhi biaya dan waktu pengerjaan.</textarea></label>`;
+  $('#docFormFields').innerHTML=html;rrRupiahRefreshStored($('#docFormFields'));rrOpsEnhanceDocForm(p,type);$('#docDialog').showModal();
 }
 $('#openDocBuilderBtn').onclick=()=>{const id=$('#docProjectSelect').value;if(!id)return alert('Pilih proyek terlebih dahulu.');openDocBuilder(id,$('#docTypeSelect').value)};
 let rrDocumentSaving=false;
@@ -550,7 +550,7 @@ $('#docForm').onsubmit=async e=>{
   let saved=null;
   try{
     if(mode==='preview'&&!popup)throw Error('Izinkan popup sebelum menyimpan dokumen.');
-    const fd=Object.fromEntries(new FormData(form).entries()),p=projectById(fd.project_id);
+    const fd=rrRupiahFormValues(form);if(!fd)throw Error('Periksa nominal dokumen.');const p=projectById(fd.project_id);
     if(!p||!['invoice','receipt','proposal','spk'].includes(fd.doc_type)||!fd.issued_date)throw Error('Data dokumen tidak lengkap.');
     rrOpsPrepareDocument(fd,p);await rrGuardDocument(fd,p);
     fd.issued_snapshot=rrDocSnapshot(p,state.settings||{});
@@ -732,5 +732,6 @@ $('#rrFinanceReset').onclick=()=>{['rrFinanceQuery','rrFinanceProject','rrFinanc
 $('#rrFinanceExport').onclick=rrOpsExportFinance;$('#rrMonthlyExport').onclick=rrOpsExportMonthly;
 $('#rrDocSearch').oninput=renderDocuments;$('#rrDocType').onchange=renderDocuments;
 $('#rrBackupExport').onclick=rrOpsExportBackup;
+rrRupiahInit();
 rrRevisionInit();
 init();
