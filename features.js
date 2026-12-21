@@ -162,11 +162,11 @@ function openWorkItemDialog(projectId,workId=null){
     }
   }
   if(!item){f.elements.work_name.value='Kitchen Set Atas';f.elements.measurement_mode.value='kitchen_standard';f.elements.quantity.value='1'}
-  updateVolumePreview();document.querySelector('#workItemDialog').showModal();
+  rrRupiahRefreshStored(f);updateVolumePreview();document.querySelector('#workItemDialog').showModal();
 }
 
 async function submitWorkItem(e){
-  e.preventDefault();const form=e.currentTarget;const fd=Object.fromEntries(new FormData(form).entries());
+  e.preventDefault();const form=e.currentTarget;const fd=rrRupiahFormValues(form);if(!fd)return;
   const id=fd.id;delete fd.id;const isKitchen=isKitchenWork(fd.work_name);
   if(fd.work_name==='Pekerjaan Custom')fd.work_name=String(fd.custom_work_name||'').trim();
   delete fd.custom_work_name;
