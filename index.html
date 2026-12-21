@@ -114,7 +114,7 @@
   </div>
 
   <dialog id="projectDialog" class="modal"><form id="projectForm" class="modal-card"><div class="modal-head"><h2 id="projectDialogTitle">Proyek Baru</h2><button type="button" class="icon-btn" data-close="projectDialog">×</button></div><input type="hidden" name="id"><div class="form-grid">
-    <label>Nama Proyek<input class="input" name="name" required placeholder="Kitchen Set Pak Niko"></label><label>Nama Client<input class="input" name="client_name" required></label><label>No. WhatsApp<input class="input" name="client_phone"></label><label>Email Client<input class="input" name="client_email" type="email"></label><label>Nilai Proyek (Rp)<input class="input" name="project_value" type="number" min="0" step="1000" required></label><label>Tanggal Mulai<input class="input" name="start_date" type="date"></label><label class="span-2">Lokasi<input class="input" name="location"></label><label class="span-2">Scope Pekerjaan<textarea class="input" name="scope" rows="4"></textarea></label><label class="span-2">Catatan Internal<textarea class="input" name="notes" rows="3"></textarea></label>
+    <label class="span-2">Akses Proyek<select id="projectVisibility" class="input" name="visibility"><option value="shared">Tim — dapat dilihat semua akun</option><option value="private" disabled>Private — hanya akun pembuat</option></select><small id="projectVisibilityHint" class="muted"></small></label><label>Nama Proyek<input class="input" name="name" required placeholder="Kitchen Set Pak Niko"></label><label>Nama Client<input class="input" name="client_name" required></label><label>No. WhatsApp<input class="input" name="client_phone"></label><label>Email Client<input class="input" name="client_email" type="email"></label><label>Nilai Proyek (Rp)<input class="input" name="project_value" type="number" min="0" step="1000" required></label><label>Tanggal Mulai<input class="input" name="start_date" type="date"></label><label class="span-2">Lokasi<input class="input" name="location"></label><label class="span-2">Scope Pekerjaan<textarea class="input" name="scope" rows="4"></textarea></label><label class="span-2">Catatan Internal<textarea class="input" name="notes" rows="3"></textarea></label>
   </div><div class="modal-actions"><button type="button" class="btn ghost" data-close="projectDialog">Batal</button><button class="btn primary" type="submit">Simpan Proyek</button></div></form></dialog>
 
   <dialog id="projectDetailDialog" class="modal wide"><div class="modal-card detail-card"><div class="modal-head"><div><h2 id="detailTitle">Detail Proyek</h2><p id="detailMeta" class="muted"></p></div><button type="button" class="icon-btn" data-close="projectDetailDialog">×</button></div><div id="projectDetailContent"></div></div></dialog>
@@ -170,10 +170,10 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
   <script src="config.js"></script>
-  <script src="features.js?v=20261205-asset-popup-fix"></script>
-  <script src="dashboard-analytics.js?v=20261205-asset-popup-fix"></script>
-  <script src="operations.js?v=20261205-asset-popup-fix"></script>
-  <script src="revision.js?v=20261205-asset-popup-fix"></script>
-  <script src="app.js?v=20261205-asset-popup-fix"></script>
+  <script src="features.js?v=20261220-project-privacy-notes"></script>
+  <script src="dashboard-analytics.js?v=20261220-project-privacy-notes"></script>
+  <script src="operations.js?v=20261220-project-privacy-notes"></script>
+  <script src="revision.js?v=20261220-project-privacy-notes"></script>
+  <script src="app.js?v=20261220-project-privacy-notes"></script>
 </body>
 </html>

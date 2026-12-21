@@ -113,3 +113,57 @@ Migration ini hanya:
 - tidak menghapus proyek, transaksi, desain, BAST, maupun dokumen lama.
 
 Setelah migration sukses, deploy ulang folder aplikasi ke Vercel.
+
+
+## Proyek private (opsional, per akun)
+
+Saat membuat proyek baru, pilih **Tim** (default; akses lama tetap berlaku) atau
+**Private** (hanya akun pembuat). Semua akun login dapat memilih Private setelah
+migrasi akses diaktifkan. Pilihan dikunci saat pembuatan agar tautan file yang
+sebelumnya pernah dibagikan tidak menyebabkan kebocoran. Admin aplikasi biasa
+tidak otomatis memperoleh akses; administrator infrastruktur Supabase yang
+memiliki hak database tetap merupakan pihak tepercaya.
+
+### Deployment — wajib sebelum membuka fitur Private
+
+1. Pastikan koneksi menuju **database Reka Ruang**, bukan project Supabase lain.
+   Ambil backup dan inspeksi schema produksi, semua RLS dan grant, views,
+   fungsi/RPC (terutama SECURITY DEFINER), trigger, relasi proyek di schema lain,
+   serta storage bucket `project-files`. Pastikan tidak ada jalur lain yang
+   mengekspos proyek, transaksi, agregat, dokumen, atau file private. Views
+   terkait harus mengikuti RLS (security_invoker) atau tidak dapat diakses
+   akun aplikasi. Periksa hak role dan security advisor. Gunakan
+   `inspect_project_privacy.sql` untuk inventaris read-only (hanya metadata,
+   tanpa membaca isi proyek).
+2. Review `migration_project_privacy.sql` terhadap schema aktual. Jalankan
+   terlebih dahulu pada lingkungan pengujian/salinan dengan RLS yang sama.
+   Migrasi bersifat atomik dan tidak menambah/mengubah/menghapus tabel, kolom,
+   atau isi data lama. Status private disimpan sebagai awalan khusus pada
+   kolom `projects.notes` yang sudah tersedia, dengan kepemilikan di
+   `created_by`. Migrasi hanya menambah policy restrictive (tidak mengganti
+   policy lama), trigger penjaga akses tetap, dan RPC kesiapan. Catatan
+   internal, metadata volume, RAB dan bagi hasil tetap dipertahankan.
+3. Uji dengan dua akun berbeda A dan B, bukan menggunakan service_role:
+   - Keduanya membuat proyek Tim; keduanya tetap dapat mengakses data Tim.
+   - A dan B membuat proyek Private; pemilik bisa membaca/mengedit dan
+     menambah transaksi, progress, dokumen, file, BAST, RAB dan bagi hasil.
+   - Akun lain tidak dapat SELECT/UPDATE/DELETE/INSERT terkait proyek private,
+     walaupun mengetahui ID proyek, ID transaksi atau nama/path file.
+   - Periksa listing storage, signed URL baru, serta download/upload file.
+   - Dashboard, laporan, ekspor CSV/JSON, kanban dan pencarian tidak
+     menampilkan data private milik akun lain. Logout dan login ulang
+     dengan akun berbeda tidak menyisakan modal/data akun sebelumnya.
+   - Coba memalsukan creator, mengubah flag private atau memindahkan pemilik
+     melalui API; harus ditolak. Coba akses tanpa autentikasi.
+   - Pastikan fungsi nomor dokumen, transaksi aset, popup dan proyek lama
+     masih berjalan.
+4. Setelah pemeriksaan sukses, terapkan migration ke production lalu deploy
+   frontend. Tanpa RPC kesiapan yang berasal dari migrasi, Private tetap
+   dinonaktifkan dan aplikasi tidak akan menyimpan permintaan private
+   sebagai proyek Tim.
+
+Tes frontend lokal: `node --test tests/project-privacy.test.cjs`.
+Tes tersebut memakai mock untuk mensimulasikan dua akun dan tidak menggantikan
+uji isolasi RLS/Storage pada database asli. Jangan mengaktifkan fitur sebelum
+uji database dan keamanan berhasil.
+

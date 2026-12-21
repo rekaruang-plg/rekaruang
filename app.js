@@ -37,6 +37,7 @@ const uid = ()=>crypto.randomUUID ? crypto.randomUUID() : Math.random().toString
 let db = null;
 let session = null;
 let activeProjectId = null;
+let privateProjectReady = false;
 let activeBast = null;
 let signatureDirty = {client:false,contractor:false};
 let state = {projects:[],transactions:[],progress:[],files:[],basts:[],documents:[],workItems:[],profitDistributions:[],settings:{business_name:'Reka Ruang'}};
@@ -56,9 +57,14 @@ async function init(){
     db=window.supabase.createClient(cfg.url,cfg.key,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
     const {data,error}=await db.auth.getSession(); if(error) throw error;
     session=data.session;
+    db.auth.onAuthStateChange((event,newSession)=>{
+      if(event==='SIGNED_OUT'||(session?.user?.id&&newSession?.user?.id&&newSession.user.id!==session.user.id)){
+        showGate('#loginScreen');location.reload();return;
+      }
+      if(newSession&&session?.user?.id===newSession.user.id)session=newSession;
+    });
     if(!session){showGate('#loginScreen');return}
     await enterApp();
-    db.auth.onAuthStateChange(async(_event,newSession)=>{session=newSession;if(!newSession){showGate('#loginScreen')} });
   }catch(err){console.error(err);showGate('#setupScreen');toast('Koneksi Supabase gagal')}
 }
 
@@ -66,30 +72,45 @@ $('#setupForm').addEventListener('submit',e=>{e.preventDefault();const fd=new Fo
 $('#loginForm').addEventListener('submit',async e=>{e.preventDefault();const btn=e.currentTarget.querySelector('button');btn.disabled=true;try{const fd=new FormData(e.currentTarget);const {data,error}=await db.auth.signInWithPassword({email:fd.get('email'),password:fd.get('password')});if(error)throw error;session=data.session;await enterApp()}catch(err){alert('Login gagal: '+err.message)}finally{btn.disabled=false}});
 $('#changeConnectionBtn').onclick=clearConfig;
 $('#resetConnectionBtn').onclick=()=>{if(confirm('Ganti koneksi Supabase di browser ini?'))clearConfig()};
-$('#logoutBtn').onclick=async()=>{await db.auth.signOut();showGate('#loginScreen')};
+$('#logoutBtn').onclick=async()=>{const {error}=await db.auth.signOut();if(error)return alert('Gagal keluar: '+error.message);showGate('#loginScreen');location.reload()};
 
 async function enterApp(){
-  showGate('#appShell');
   $('#userEmail').textContent=session?.user?.email||'';
   await loadData();
   await rrApplyLegacyShareDateCorrections();
   renderAll();
+  showGate('#appShell');
+}
+function rrCanViewProject(row,userId){return !!userId&&(!rrIsPrivateNotes(row.notes)||row.created_by===userId)}
+function rrFilterProjectRows(rows,visibleIds){return (rows||[]).filter(row=>visibleIds.has(row.project_id))}
+async function rrReadAllProjects(){
+  const all=[],size=500;
+  for(let start=0;;start+=size){
+    const {data,error}=await db.from('projects').select('*').order('created_at',{ascending:false}).order('id',{ascending:false}).range(start,start+size-1);
+    if(error)return {data:null,error};all.push(...(data||[]));
+    if(!data||data.length<size)return {data:all,error:null};
+  }
 }
 async function loadData(){
   const queries=[
-    db.from('projects').select('*').order('created_at',{ascending:false}),
+    rrReadAllProjects(),
     rrReadTransactions(),
     db.from('project_progress').select('*').order('progress_date',{ascending:false}),
     db.from('project_files').select('*').order('created_at',{ascending:false}),
     db.from('basts').select('*').order('created_at',{ascending:false}),
     db.from('documents').select('*').order('created_at',{ascending:false}),
-    db.from('company_settings').select('*').eq('id','company').maybeSingle()
+    db.from('company_settings').select('*').eq('id','company').maybeSingle(),
+    db.rpc('rr_project_privacy_notes_ready')
   ];
-  const [p,t,pr,f,b,d,s]=await Promise.all(queries);
+  const [p,t,pr,f,b,d,s,privacy]=await Promise.all(queries);
   const err=[p,t,pr,f,b,d,s].find(x=>x.error)?.error;if(err)throw err;
-  state.projects=rrHydrateProjects(p.data||[]);state.transactions=t.data||[];state.progress=pr.data||[];state.files=f.data||[];state.basts=b.data||[];state.documents=d.data||[];state.settings=s.data||{id:'company',business_name:'Reka Ruang'};
+  privateProjectReady=!privacy.error&&privacy.data===true;
+  const visible=(p.data||[]).filter(row=>rrCanViewProject(row,session?.user?.id));
+  const visibleIds=new Set(visible.map(row=>row.id));
+  state.projects=rrHydrateProjects(visible);
+  state.transactions=rrFilterProjectRows(t.data,visibleIds);state.progress=rrFilterProjectRows(pr.data,visibleIds);state.files=rrFilterProjectRows(f.data,visibleIds);state.basts=rrFilterProjectRows(b.data,visibleIds);state.documents=rrFilterProjectRows(d.data,visibleIds);state.settings=s.data||{id:'company',business_name:'Reka Ruang'};
 }
-async function refresh(openDetail=true){const tab=$('#projectDetailContent .tab-btn.active')?.dataset.tab;await loadData();renderAll();if(openDetail&&activeProjectId&&$('#projectDetailDialog').open){renderProjectDetail(activeProjectId);if(tab)$('[data-tab="'+tab+'"]',$('#projectDetailContent'))?.click()}}
+async function refresh(openDetail=true){const tab=$('#projectDetailContent .tab-btn.active')?.dataset.tab;await loadData();renderAll();if(openDetail&&activeProjectId&&$('#projectDetailDialog').open){if(!projectById(activeProjectId)){$('#projectDetailDialog').close();$('#projectDetailContent').innerHTML='';activeProjectId=null;return}renderProjectDetail(activeProjectId);if(tab)$('[data-tab="'+tab+'"]',$('#projectDetailContent'))?.click()}}
 
 function projectById(id){return state.projects.find(x=>x.id===id)}
 // Asset purchases are ordinary project expenses. A reserved description prefix
@@ -135,6 +156,7 @@ function financials(projectId){
   const p=projectById(projectId);return {income,expense,byCat,receivable:Math.max(0,Number(p?.project_value||0)-income),margin:Number(p?.project_value||0)-expense,cash:income-expense};
 }
 function stagePct(status){if(status==='Hold')return 0;const i=STAGES.indexOf(status);return i<0?0:Math.round((i/(STAGES.length-1))*100)}
+function rrPrivacyPill(p){return p?._rrPrivate===true?'<span class="pill warn">🔒 Private</span>':''}
 function statusPill(s){return `<span class="pill ${s==='Selesai'?'done':s==='Pemasangan'?'warn':''}">${esc(s)}</span>`}
 function empty(msg){return `<div class="empty">${esc(msg)}</div>`}
 
@@ -251,7 +273,7 @@ function renderProjects(){
   const list=state.projects.filter(p=>(!filter||p.status===filter)&&(!q||[p.name,p.client_name,p.project_code,p.location].join(' ').toLowerCase().includes(q)));
   const sort=$('#rrProjectSort').value;if(sort==='deadline')list.sort((a,b)=>(rrOpsPlan(a).deadline||'9999-12-31').localeCompare(rrOpsPlan(b).deadline||'9999-12-31'));if(sort==='receivable')list.sort((a,b)=>financials(b.id).receivable-financials(a.id).receivable);
   const kanban=$('#rrProjectLayout').value==='kanban';$('#projectsList').classList.toggle('ops-kanban-host',kanban);if(kanban){$('#projectsList').innerHTML=rrOpsRenderKanban(list);return}
-  $('#projectsList').innerHTML=list.length?list.map(p=>{const f=financials(p.id);return `<article class="project-card" data-action="open-project" data-id="${p.id}"><div style="display:flex;justify-content:space-between;gap:8px"><span class="project-code">${esc(p.project_code||'')}</span>${statusPill(p.status)}</div><h3>${esc(p.name)}</h3><div class="client">${esc(p.client_name)}${p.location?' • '+esc(p.location):''}</div><div class="project-value">${money(p.project_value)}</div>${projectVolumePriceLabel(p)?`<div class="muted" style="font-weight:700;margin-bottom:6px">${esc(projectVolumePriceLabel(p))}</div>`:''}<div class="muted">Masuk ${money(f.income)} • Keluar ${money(f.expense)}</div><div class="progress"><i style="width:${stagePct(p.status)}%"></i></div><div class="project-foot"><span>${stagePct(p.status)}% alur</span><span>Sisa ${money(f.receivable)}</span></div></article>`}).join(''):empty('Proyek tidak ditemukan.');
+  $('#projectsList').innerHTML=list.length?list.map(p=>{const f=financials(p.id);return `<article class="project-card" data-action="open-project" data-id="${p.id}"><div style="display:flex;justify-content:space-between;gap:8px"><span class="project-code">${esc(p.project_code||'')} ${rrPrivacyPill(p)}</span>${statusPill(p.status)}</div><h3>${esc(p.name)}</h3><div class="client">${esc(p.client_name)}${p.location?' • '+esc(p.location):''}</div><div class="project-value">${money(p.project_value)}</div>${projectVolumePriceLabel(p)?`<div class="muted" style="font-weight:700;margin-bottom:6px">${esc(projectVolumePriceLabel(p))}</div>`:''}<div class="muted">Masuk ${money(f.income)} • Keluar ${money(f.expense)}</div><div class="progress"><i style="width:${stagePct(p.status)}%"></i></div><div class="project-foot"><span>${stagePct(p.status)}% alur</span><span>Sisa ${money(f.receivable)}</span></div></article>`}).join(''):empty('Proyek tidak ditemukan.');
 }
 $('#projectSearch').oninput=renderProjects;$('#projectStatusFilter').onchange=renderProjects;$('#rrProjectLayout').onchange=renderProjects;$('#rrProjectSort').onchange=renderProjects;
 
@@ -271,19 +293,23 @@ let rrProjectEditRaw;
 function openProjectForm(id=null){
   const f=$('#projectForm');f.reset();f.elements.id.value='';$('#projectDialogTitle').textContent=id?'Edit Proyek':'Proyek Baru';
   rrProjectEditRaw=undefined;
-  if(id){const p=projectById(id);if(p._rrInvalid)return alert('Data internal proyek tidak terbaca. Jangan timpa catatan.');rrProjectEditRaw=p._rrRawNotes;Object.entries(p).forEach(([k,v])=>{if(f.elements[k])f.elements[k].value=v??''});f.elements.id.value=id}
+  const p=id?projectById(id):null;if(id&&!p)return alert('Proyek tidak tersedia.');
+  const visibility=f.elements.visibility,privateOption=visibility.querySelector('option[value=private]');
+  privateOption.disabled=!privateProjectReady&&!p?._rrPrivate;visibility.disabled=!!id;visibility.value=p?._rrPrivate===true?'private':'shared';
+  $('#projectVisibilityHint').textContent=id?'Akses ditetapkan saat proyek dibuat.':privateProjectReady?'Private termasuk keuangan, progress, desain, BAST dan dokumen.':'Private belum tersedia sampai pengamanan database diaktifkan.';
+  if(id){if(p._rrInvalid)return alert('Data internal proyek tidak terbaca. Jangan timpa catatan.');rrProjectEditRaw=p._rrRawNotes;Object.entries(p).forEach(([k,v])=>{if(f.elements[k])f.elements[k].value=v??''});f.elements.id.value=id}
   $('#projectDialog').showModal();
 }
 $('#newProjectBtn').onclick=()=>openProjectForm();
-$('#projectForm').onsubmit=async e=>{e.preventDefault();const f=e.currentTarget,fd=Object.fromEntries(new FormData(f).entries());const id=fd.id;delete fd.id;fd.project_value=Number(fd.project_value||0);Object.keys(fd).forEach(k=>{if(fd[k]==='')fd[k]=null});try{
+$('#projectForm').onsubmit=async e=>{e.preventDefault();const f=e.currentTarget,fd=Object.fromEntries(new FormData(f).entries());const id=fd.id,visibility=fd.visibility;delete fd.id;delete fd.visibility;fd.project_value=Number(fd.project_value||0);Object.keys(fd).forEach(k=>{if(fd[k]==='')fd[k]=null});try{
   if(id){await rrWriteProject(id,(meta,row)=>{if(meta.close&&Number(fd.project_value)!==Number(row.project_value))throw Error('Nilai proyek terkunci setelah tutup keuangan.');return {meta,text:fd.notes??'',patch:Object.fromEntries(Object.entries(fd).filter(([k])=>k!=='notes'))}},rrProjectEditRaw)}
-  else{const {data:num,error:numErr}=await db.rpc('next_document_number',{p_type:'project'});if(numErr)throw numErr;fd.project_code=num;fd.status='Pengajuan';fd.created_by=session.user.id;const {data:p,error}=await db.from('projects').insert(fd).select().single();if(error)throw error;await db.from('project_progress').insert({project_id:p.id,stage:'Pengajuan',progress_date:fd.start_date||today(),notes:'Proyek dibuat / pengajuan masuk.',created_by:session.user.id})}
+  else{if(visibility==='private'&&!privateProjectReady)throw Error('Proyek private belum tersedia. Tidak ada proyek yang disimpan.');fd.notes=rrEncodeNotes(fd.notes,rrEmptyMeta(),visibility==='private');const {data:num,error:numErr}=await db.rpc('next_document_number',{p_type:'project'});if(numErr)throw numErr;fd.project_code=num;fd.status='Pengajuan';fd.created_by=session.user.id;const {data:p,error}=await db.from('projects').insert(fd).select().single();if(error)throw error;await db.from('project_progress').insert({project_id:p.id,stage:'Pengajuan',progress_date:fd.start_date||today(),notes:'Proyek dibuat / pengajuan masuk.',created_by:session.user.id})}
   $('#projectDialog').close();await refresh();toast('Proyek tersimpan')
 }catch(err){alert('Gagal menyimpan proyek: '+err.message)}};
 
 function renderProjectDetail(id){
   activeProjectId=id;const p=projectById(id);if(!p)return;const f=financials(id);const tx=state.transactions.filter(x=>x.project_id===id);const progress=state.progress.filter(x=>x.project_id===id);const files=state.files.filter(x=>x.project_id===id);const basts=state.basts.filter(x=>x.project_id===id);const docs=state.documents.filter(x=>x.project_id===id);
-  $('#detailTitle').textContent=p.name;$('#detailMeta').textContent=`${p.project_code||''} • ${p.client_name}${p.location?' • '+p.location:''}`;
+  $('#detailTitle').textContent=p.name;$('#detailMeta').textContent=`${p.project_code||''} • ${p.client_name}${p.location?' • '+p.location:''}${p._rrPrivate===true?' • 🔒 Private':''}`;
   const summary=`<div class="detail-summary">${summaryCard('Nilai Proyek',money(p.project_value))}${summaryCard('Pemasukan',money(f.income))}${summaryCard('Pengeluaran',money(f.expense))}${summaryCard('Sisa Tagihan',money(f.receivable))}${summaryCard('Margin Kotor',money(f.margin))}${projectVolumePriceLabel(p)?summaryCard('Volume & Harga Rata-rata',esc(projectVolumePriceLabel(p))):''}</div>`;
   const tabs=`<div class="detail-tabs"><button class="tab-btn active" data-tab="overview">Overview</button><button class="tab-btn" data-tab="finance">Keuangan</button><button class="tab-btn" data-tab="volume">Volume Pekerjaan</button><button class="tab-btn" data-tab="operations">RAB & Termin</button><button class="tab-btn" data-tab="profit">Bagi Hasil</button><button class="tab-btn" data-tab="design">Design</button><button class="tab-btn" data-tab="progress">Progress</button><button class="tab-btn" data-tab="bast">BAST</button><button class="tab-btn" data-tab="docs">Dokumen</button><button class="tab-btn" data-tab="final">Hasil Akhir</button></div>`;
   const overview=`<section class="tab-pane active" data-pane="overview"><div class="detail-actions">${p.finance_closed_at?'':`<button class="btn primary small" data-action="add-tx" data-id="${id}">+ Transaksi</button>`}<button class="btn ghost small" data-action="update-progress" data-id="${id}">Update Progress</button><button class="btn ghost small" data-action="edit-project" data-id="${id}">Edit Proyek</button></div><div style="display:flex;gap:8px;align-items:center;margin-bottom:15px">${statusPill(p.status)}<strong>${esc(p.status)}</strong></div><h3>Scope Pekerjaan</h3><div class="scope-box">${esc(p.scope||'Belum ada scope.')}</div>${p.notes?`<h3>Catatan Internal</h3><div class="scope-box">${esc(p.notes)}</div>`:''}${p._rrInvalid?'<div class="notice warning">Data tambahan proyek tidak terbaca. Simpanan lama dipertahankan; jangan timpa catatan internal.</div>':''}</section>`;
@@ -669,7 +695,7 @@ document.addEventListener('click',async e=>{
   const go=e.target.closest('[data-go]');if(go){switchView(go.dataset.go);return}
   const tab=e.target.closest('[data-tab]');if(tab){const root=$('#projectDetailContent');$$('.tab-btn',root).forEach(x=>x.classList.remove('active'));$$('.tab-pane',root).forEach(x=>x.classList.remove('active'));tab.classList.add('active');$(`[data-pane="${tab.dataset.tab}"]`,root)?.classList.add('active');return}
   const a=e.target.closest('[data-action]');if(!a)return;const id=a.dataset.id;
-  if(a.dataset.action==='open-project'){renderProjectDetail(id);$('#projectDetailDialog').showModal()}
+  if(a.dataset.action==='open-project'){if(!projectById(id))return;renderProjectDetail(id);$('#projectDetailDialog').showModal()}
   if(a.dataset.action==='edit-project')openProjectForm(id);
   if(a.dataset.action==='add-tx')openTransaction(id);
   if(a.dataset.action==='edit-tx')openEditTransaction(id);
@@ -680,7 +706,7 @@ document.addEventListener('click',async e=>{
   if(a.dataset.action==='close-finance')closeProjectFinance(id);
   if(a.dataset.action==='new-profit-share')openProfitShareDialog(id);
   if(a.dataset.action==='correct-profit-dates')correctProfitShareDates(id);
-  if(a.dataset.action==='jump-profit'){renderProjectDetail(id);$('#projectDetailDialog').showModal();const tab=$('[data-tab="profit"]',$('#projectDetailContent'));tab?.click()}
+  if(a.dataset.action==='jump-profit'){if(!projectById(id))return;renderProjectDetail(id);$('#projectDetailDialog').showModal();const tab=$('[data-tab="profit"]',$('#projectDetailContent'));tab?.click()}
 
   if(a.dataset.action==='update-progress')openProgress(id);
   if(a.dataset.action==='upload-file')openFileDialog(id,a.dataset.type);
