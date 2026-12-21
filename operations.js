@@ -43,12 +43,12 @@ function rrOpsWarrantyEnd(date,months){
 function rrOpsAddendumPane(p){
   const items=p._rrMeta?.operations?.addenda||[],locked=p._rrInvalid||p.finance_closed_at;
   const rows=items.map(x=>'<tr><td>'+dateID(x.date)+'</td><td>'+esc(x.description)+'</td><td>'+money(x.delta)+'</td><td>'+money(x.before)+'</td><td>'+money(x.after)+'</td></tr>').join('');
-  return '<h3>Addendum Nilai Kontrak</h3><p class="muted">Perubahan nilai kontrak tercatat di sini. Rincian volume dan pekerjaan tetap harus disesuaikan terpisah; tidak otomatis mencatat pemasukan.</p><div class="table-wrap"><table><thead><tr><th>Tanggal</th><th>Alasan / pekerjaan</th><th>Perubahan</th><th>Nilai sebelumnya</th><th>Nilai setelahnya</th></tr></thead><tbody>'+(rows||'<tr><td colspan="5">Belum ada addendum.</td></tr>')+'</tbody></table></div>'+(locked?'':'<form id="rrOpsAddendumForm" class="form-grid" data-project="'+esc(p.id)+'"><label>Tanggal<input class="input" name="date" type="date" value="'+esc(dashboardLocalDate())+'" required></label><label>Tambah (+) atau Kurang (−) Rp<input class="input" name="delta" type="number" step="1" required></label><label class="span-2">Alasan / pekerjaan tambahan<textarea class="input" name="description" maxlength="300" required></textarea></label><div class="span-2"><button class="btn primary" type="submit">Simpan Addendum</button></div></form>');
+  return '<h3>Addendum Nilai Kontrak</h3><p class="muted">Perubahan nilai kontrak tercatat di sini. Rincian volume dan pekerjaan tetap harus disesuaikan terpisah; tidak otomatis mencatat pemasukan.</p><div class="table-wrap"><table><thead><tr><th>Tanggal</th><th>Alasan / pekerjaan</th><th>Perubahan</th><th>Nilai sebelumnya</th><th>Nilai setelahnya</th></tr></thead><tbody>'+(rows||'<tr><td colspan="5">Belum ada addendum.</td></tr>')+'</tbody></table></div>'+(locked?'':'<form id="rrOpsAddendumForm" class="form-grid" data-project="'+esc(p.id)+'"><label>Tanggal<input class="input" name="date" type="date" value="'+esc(dashboardLocalDate())+'" required></label><label>Tambah (+) atau Kurang (−) Rp<input class="input" name="delta" type="text" inputmode="text" data-rupiah="signed" autocomplete="off" data-rupiah-step="1" required></label><label class="span-2">Alasan / pekerjaan tambahan<textarea class="input" name="description" maxlength="300" required></textarea></label><div class="span-2"><button class="btn primary" type="submit">Simpan Addendum</button></div></form>');
 }
 let rrAddendumSaving=false;
 async function rrOpsSaveAddendum(form){
   if(rrAddendumSaving)return;
-  const p=projectById(form.dataset.project),fd=Object.fromEntries(new FormData(form).entries()),delta=Number(fd.delta),desc=String(fd.description||'').trim();
+  const p=projectById(form.dataset.project),fd=rrRupiahFormValues(form);if(!fd)return;const delta=Number(fd.delta),desc=String(fd.description||'').trim();
   if(!p||p.finance_closed_at||p._rrInvalid||!Number.isSafeInteger(delta)||!delta||!desc||!fd.date)return alert('Periksa data addendum.');
   const before=Number(p.project_value),after=before+delta;
   if(!Number.isSafeInteger(after)||after<0)return alert('Nilai kontrak setelah perubahan tidak valid.');
@@ -70,7 +70,7 @@ function rrOpsPlanPane(id){
   const budget=RR_BUDGET_CATS.reduce((sum,k)=>sum+Number(plan.budget[k]||0),0);
   const done=rrOpsCompletionDate(p),end=rrOpsWarrantyEnd(done,Number(plan.warranty)),todayWib=dashboardLocalDate();
   const locked=p._rrInvalid||p.finance_closed_at;
-  const rows=RR_BUDGET_CATS.map(k=>'<tr><td>'+k+'</td><td><input class="input ops-money" type="number" min="0" step="1" name="budget_'+k+'" value="'+esc(plan.budget[k]??'')+'" placeholder="Belum diisi"></td><td>'+money(actual[k]||0)+'</td><td>'+(plan.budget[k]==null?'—':money(Number(plan.budget[k])-Number(actual[k]||0)))+'</td></tr>').join('');
+  const rows=RR_BUDGET_CATS.map(k=>'<tr><td>'+k+'</td><td><input class="input ops-money" type="text" inputmode="numeric" data-rupiah="unsigned" autocomplete="off" data-rupiah-min="0" data-rupiah-step="1" name="budget_'+k+'" value="'+esc(plan.budget[k]??'')+'" placeholder="Belum diisi"></td><td>'+money(actual[k]||0)+'</td><td>'+(plan.budget[k]==null?'—':money(Number(plan.budget[k])-Number(actual[k]||0)))+'</td></tr>').join('');
   const termRows=rrOpsTermRows(p.project_value,terms,f.income);
   return '<section class="tab-pane" data-pane="operations"><h3>RAB, Jadwal & Termin</h3><div class="notice">RAB adalah target biaya, bukan transaksi. Termin menggunakan alokasi pembayaran berurutan DP → Progress → Pelunasan. Tidak menambah transaksi otomatis.</div><form id="rrOpsPlanForm" data-project="'+esc(id)+'"><fieldset '+(locked?'disabled':'')+' class="ops-fieldset"><div class="form-grid"><label>Target selesai<input class="input" type="date" name="deadline" value="'+esc(plan.deadline||(!p._rrMeta?.operations?rrOpsDateAdd(p.start_date,d.duration):''))+'"></label><label>Garansi (bulan)<input class="input" type="number" name="warranty" min="0" max="120" step="1" value="'+esc(plan.warranty)+'"></label></div><p class="muted">'+(plan.deadline?'Target '+dateID(plan.deadline)+(p.status!=='Selesai'&&plan.deadline<todayWib?' • Terlambat':''):'Target belum ditetapkan')+(done?' • BAST akhir '+dateID(done)+' • Garansi hingga '+dateID(end):' • Garansi dihitung dari BAST akhir Signed')+'</p><h3>RAB vs Realisasi</h3><div class="table-wrap"><table><thead><tr><th>Kategori</th><th>Anggaran</th><th>Realisasi</th><th>Sisa Anggaran</th></tr></thead><tbody>'+rows+'</tbody></table></div><div class="work-volume-summary">'+dashboardMetricBreakdown('Total anggaran',budget,hasBudget?(completeBudget?'RAB lengkap':'RAB belum lengkap'):'Belum diisi')+dashboardMetricBreakdown('Pengeluaran aktual',f.expense)+(completeBudget?dashboardMetricBreakdown('Target profit',Number(p.project_value)-budget):'')+dashboardMetricBreakdown('Estimasi profit saat ini',f.margin,Number(p.project_value)>0?'Margin '+(f.margin/Number(p.project_value)*100).toFixed(1)+'% • Target browser '+d.targetMargin+'%':'Nilai kontrak belum diisi')+'</div><h3>Termin Pembayaran</h3><p class="muted">'+(plan.terms?'Termin proyek tersimpan.':'Simulasi default — simpan untuk menetapkan termin proyek.')+'</p><div class="table-wrap"><table><thead><tr><th>Termin</th><th>%</th><th>Jatuh tempo</th><th>Tagihan</th><th>Alokasi dibayar</th><th>Sisa</th><th>Invoice</th></tr></thead><tbody>'+termRows.map((t,i)=>'<tr><td>'+t.name+'</td><td><input name="term_'+i+'" type="number" class="input ops-percent" min="0" max="100" step="0.01" value="'+t.percent+'" required></td><td><input name="due_'+i+'" type="date" class="input" value="'+esc(t.due)+'"></td><td>'+money(t.amount)+'</td><td>'+money(t.paid)+'</td><td>'+money(t.outstanding)+(t.due&&t.due<todayWib&&t.outstanding>0?' <span class="pill warn">Jatuh tempo</span>':'')+'</td><td>'+(plan.terms&&t.outstanding>0?'<button type="button" class="btn ghost small" data-action="ops-term-invoice" data-id="'+esc(id)+'" data-term-index="'+i+'">Invoice</button>':'—')+'</td></tr>').join('')+'</tbody></table></div><div class="modal-actions"><button class="btn primary" type="submit">Simpan RAB & Termin</button></div></fieldset></form>'+(locked?'<p class="muted">Rencana proyek terkunci setelah tutup keuangan atau metadata tidak terbaca.</p>':'')+rrOpsAddendumPane(p)+'</section>';
 }
@@ -78,7 +78,7 @@ let rrOpsSaving=false;
 async function rrOpsSavePlan(form){
   if(rrOpsSaving)return;
   const p=projectById(form.dataset.project);if(!p||p._rrInvalid||p.finance_closed_at)return alert('Proyek terkunci.');
-  const fd=Object.fromEntries(new FormData(form).entries()),budget={};
+  const fd=rrRupiahFormValues(form),budget={};if(!fd)return;
   for(const k of RR_BUDGET_CATS){const v=fd['budget_'+k];budget[k]=v===''?null:Number(v);if(budget[k]!==null&&(!Number.isSafeInteger(budget[k])||budget[k]<0))return alert('Anggaran harus rupiah bulat nonnegatif.')}
   const terms=[0,1,2].map(i=>({percent:Number(fd['term_'+i]),due:fd['due_'+i]||''}));
   if(!rrOpsValidateTerms(terms))return alert('Jumlah persentase termin harus 100%.');
@@ -151,7 +151,7 @@ async function rrOpsCopyDoc(id){
   await openDocBuilder(d.project_id,d.doc_type);
   const form=$('#docForm');
   for(const [k,v] of Object.entries(d.content||{}))if(!['project_id','doc_type','issued_date','due_date','valid_until'].includes(k)&&form.elements[k]&&typeof v!=='object')form.elements[k].value=v??'';
-  if(form.elements.amount)form.elements.amount.value=d.amount;
+  if(form.elements.amount)rrRupiahSet(form.elements.amount,d.amount);
   $('#docDialogSub').textContent+=' • Salinan '+d.doc_number+' (nomor baru saat disimpan)';
 }
 function rrOpsMessageDoc(id){
@@ -184,12 +184,12 @@ function rrOpsEnhanceDocForm(p,type){
   if(type==='invoice'&&plan.terms){
     const terms=rrOpsTermRows(p.project_value,plan.terms,financials(p.id).income);
     root.insertAdjacentHTML('afterbegin','<label class="span-2">Isi dari termin proyek<select id="rrDocTerm" class="input"><option value="">Nominal manual</option>'+terms.map((t,i)=>'<option value="'+i+'">'+esc(t.name)+' • Sisa '+money(t.outstanding)+'</option>').join('')+'</select></label>');
-    $('#rrDocTerm').onchange=()=>{if($('#rrDocTerm').value==='')return;const t=terms[Number($('#rrDocTerm').value)];f.elements.amount.value=t.outstanding;f.elements.term.value=t.name;if(t.due)f.elements.due_date.value=t.due;};
+    $('#rrDocTerm').onchange=()=>{if($('#rrDocTerm').value==='')return;const t=terms[Number($('#rrDocTerm').value)];rrRupiahSet(f.elements.amount,t.outstanding);f.elements.term.value=t.name;if(t.due)f.elements.due_date.value=t.due;};
   }
   if(type==='receipt'){
     const rows=state.transactions.filter(x=>x.project_id===p.id&&x.type==='income');
     root.insertAdjacentHTML('afterbegin','<label class="span-2">Pilih pemasukan tercatat<select id="rrDocReceiptTx" name="receipt_tx_id" class="input"><option value="">Manual / tidak terhubung</option>'+rows.map(t=>'<option value="'+esc(t.id)+'">'+esc(dateID(t.tx_date)+' • '+money(t.amount)+' • '+t.description)+'</option>').join('')+'</select></label>');
-    $('#rrDocReceiptTx').onchange=()=>{const t=rows.find(x=>x.id===$('#rrDocReceiptTx').value);if(!t)return;f.elements.amount.value=t.amount;f.elements.issued_date.value=t.tx_date;f.elements.term.value=t.income_category||'Pembayaran';f.elements.description.value=t.description||'Pembayaran proyek '+p.name;};
+    $('#rrDocReceiptTx').onchange=()=>{const t=rows.find(x=>x.id===$('#rrDocReceiptTx').value);if(!t)return;rrRupiahSet(f.elements.amount,t.amount);f.elements.issued_date.value=t.tx_date;f.elements.term.value=t.income_category||'Pembayaran';f.elements.description.value=t.description||'Pembayaran proyek '+p.name;};
   }
   if(type==='proposal'){
     const items=rrOpsProposalItems(p.id);
