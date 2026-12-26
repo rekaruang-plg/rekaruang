@@ -11,6 +11,10 @@ function rrPriceLoad(){
   return RR_PRICE_SEED.map(x=>({...x}));
 }
 function rrPriceValid(x){return !!x&&typeof x.name==='string'&&x.name.trim().length>0&&['m lari','m²','unit'].includes(x.unit)&&Number.isSafeInteger(x.rate)&&x.rate>=0}
+function rrPriceCostLabel(x){
+  const plan=x.cost_plan,finish=plan?.finish||'standard';
+  return RR_COST_CATEGORIES.map(k=>esc(k)+': '+(k==='Jasa'?money(RR_COST_FINISH_RATES[finish]??RR_COST_FINISH_RATES.standard):plan?.rates?.[k]==null?'—':money(plan.rates[k]))).join(' • ');
+}
 function rrPriceCalc(rate,material,edging,sheet,volume){
   const unit=Number(rate)+Number(material)+(edging?100000:0)+(sheet?200000:0);
   const total=Math.round(unit*Number(volume));if(!Number.isSafeInteger(unit)||unit<0||!Number.isFinite(Number(volume))||Number(volume)<=0||!Number.isSafeInteger(total))throw Error('Harga atau volume tidak valid.');
@@ -18,17 +22,20 @@ function rrPriceCalc(rate,material,edging,sheet,volume){
 }
 function rrPriceRender(){
   const root=$('#rrPriceList'),list=rrPriceLoad(),select=$('#rrCalcPreset'),old=select.value;
-  root.innerHTML=list.map((x,i)=>'<tr><td>'+esc(x.name)+'</td><td>'+esc(x.unit)+'</td><td>'+money(x.rate)+'</td><td><button type="button" class="btn ghost small" data-action="rr-price-edit" data-price-index="'+i+'">Edit</button> <button type="button" class="btn danger small" data-action="rr-price-remove" data-price-index="'+i+'">Hapus</button></td></tr>').join('')||'<tr><td colspan="4">Belum ada harga.</td></tr>';
+  root.innerHTML=list.map((x,i)=>'<tr><td>'+esc(x.name)+'</td><td>'+esc(x.unit)+'</td><td>'+money(x.rate)+'</td><td>'+rrPriceCostLabel(x)+'</td><td><button type="button" class="btn ghost small" data-action="rr-price-edit" data-price-index="'+i+'">Edit</button> <button type="button" class="btn danger small" data-action="rr-price-remove" data-price-index="'+i+'">Hapus</button></td></tr>').join('')||'<tr><td colspan="5">Belum ada harga.</td></tr>';
   select.innerHTML='<option value="">Harga manual</option>'+list.map((x,i)=>'<option value="'+i+'">'+esc(x.name+' • '+money(x.rate)+' / '+x.unit)+'</option>').join('');
   select.value='';$('#rrCalcForm').elements.unit.disabled=false;
 }
 function rrPriceEdit(index){
   const form=$('#rrPriceForm'),x=rrPriceLoad()[index];if(!x)return;
   form.elements.index.value=index;form.elements.name.value=x.name;form.elements.unit.value=x.unit;rrRupiahSet(form.elements.rate,x.rate);
+  form.elements.finish.value=x.cost_plan?.finish||'standard';
+  for(const [k,cat] of Object.entries(RR_COST_FIELDS))rrRupiahSet(form.elements['cost_'+k],x.cost_plan?.rates?.[cat]??'');
 }
 function rrPriceSave(form){
   const fd=rrRupiahFormValues(form);if(!fd)return;const item={name:String(fd.name||'').trim(),unit:fd.unit,rate:Number(fd.rate)};
   if(!rrPriceValid(item))return alert('Periksa nama, satuan dan harga.');
+  try{item.cost_plan=rrCostPlanFromFields(fd,'finish')}catch(err){return alert(err.message)}
   const list=rrPriceLoad();if(fd.index==='')list.push(item);else if(list[Number(fd.index)])list[Number(fd.index)]=item;else return alert('Harga tidak ditemukan.');
   try{localStorage.setItem(RR_PRICE_KEY,JSON.stringify(list));form.reset();form.elements.index.value='';rrPriceRender();rrCalcRender();toast('Pricelist browser tersimpan')}catch(e){alert('Gagal menyimpan pricelist: '+e.message)}
 }
@@ -48,7 +55,9 @@ function rrCalcApply(){
     if(unit==='unit')return alert('Harga per unit hanya dapat dihitung di kalkulator. Rincian proyek saat ini mendukung m lari dan m².');
     if(unit==='m lari'&&preset&&!isKitchenWork(preset.name))return alert('Rincian meter lari saat ini hanya mendukung Kitchen Set Atas/Bawah standar.');
     openWorkItemDialog(id);const w=$('#workItemForm');
-    if(preset){if([...w.elements.work_name.options].some(o=>o.value===preset.name))w.elements.work_name.value=preset.name;else{w.elements.work_name.value='Pekerjaan Custom';w.elements.custom_work_name.value=preset.name}}
+    if(preset)rrCostApplyMaster(w,preset,{setPrice:false});
+    else rrCostFillForm(w,{finish:'standard',rates:{}});
+    if(f.elements.edging.checked&&w.elements.cost_finish.value==='standard')w.elements.cost_finish.value='edging';
     if(unit==='m²')w.elements.measurement_mode.value='area';else w.elements.measurement_mode.value='kitchen_standard';
     rrRupiahSet(w.elements.unit_price,x.unit);w.elements.material_spec.value=[f.elements.material.selectedOptions[0].textContent,f.elements.edging.checked?'Full edging':'',f.elements.sheet.checked?'Taco Sheet dalam':''].filter(Boolean).join(' • ');
     updateVolumePreview();
@@ -68,7 +77,7 @@ function rrAttentionRows(projects,transactions,files,basts,shares,today){
     if(ops.terms&&rrOpsValidateTerms(ops.terms)){const due=rrOpsTermRows(p.project_value,ops.terms,f.income).filter(t=>t.due&&t.due<today&&t.outstanding>0);if(due.length)out.overdue.push({p,detail:due.map(t=>t.name+' '+money(t.outstanding)).join(' • ')})}
     if(active&&ops.deadline&&ops.deadline<today)out.deadline.push({p,detail:'Target '+ops.deadline});
     if(['Deal','Design AI','Design Fix'].includes(p.status)&&!fileMap.get(p.id)?.has('design_fix'))out.design.push({p,detail:'Belum ada file design fix'});
-    const over=Object.entries(ops.budget||{}).filter(([k,v])=>v!=null&&(f.by[k]||0)>Number(v));
+    const over=Object.entries(rrOpsPlan(p).budget).filter(([k,v])=>v!=null&&(f.by[k]||0)>Number(v));
     if(over.length)out.budget.push({p,detail:over.map(([k,v])=>k+' '+money((f.by[k]||0)-Number(v))).join(' • ')});
     if(['Pemasangan','Selesai'].includes(p.status)){const missing=['installation','final'].filter(k=>!bastMap.get(p.id)?.has(k));if(missing.length)out.bast.push({p,detail:missing.map(k=>k==='installation'?'BAST pemasangan':'BAST akhir').join(' • ')})}
     const remaining=Number(p.finance_close_profit||0)-(paid.get(p.id)||0);
@@ -128,3 +137,4 @@ function rrRevisionInit(){
 function rrRevisionSettings(){
   rrPriceRender();rrOpsSetOptions($('#rrCalcProject'),state.projects.filter(p=>!p.finance_closed_at&&!p._rrInvalid).map(p=>[p.id,p.name]),'Pilih proyek');rrCalcRender();
 }
+
