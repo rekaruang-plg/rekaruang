@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <meta name="theme-color" content="#0f5b4d" />
   <title>Reka Ruang — Project Control</title>
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=20261226-project-card-period" />
 </head>
 <body>
   <section id="setupScreen" class="gate-screen hidden">
@@ -87,7 +87,20 @@
           <input id="projectSearch" class="input" placeholder="Cari proyek, client, kode, lokasi..." />
           <select id="projectStatusFilter" class="input"><option value="">Semua tahap</option><option>Pengajuan</option><option>Deal</option><option>Design AI</option><option>Design Fix</option><option>Pengerjaan</option><option>Pemasangan</option><option>Selesai</option><option>Hold</option></select>
         </div>
-        <div class="ops-view-controls"><label>Tampilan <select id="rrProjectLayout" class="input"><option value="cards">Kartu proyek</option><option value="kanban">Kanban</option></select></label><label>Urutkan <select id="rrProjectSort" class="input"><option value="recent">Terbaru</option><option value="deadline">Target selesai</option><option value="receivable">Sisa tagihan terbesar</option></select></label></div><div id="projectsList" class="project-grid"></div>
+        <div class="ops-view-controls"><label>Tampilan <select id="rrProjectLayout" class="input"><option value="cards">Kartu proyek</option><option value="kanban">Kanban</option></select></label><label>Urutkan <select id="rrProjectSort" class="input"><option value="recent">Terbaru</option><option value="deadline">Target selesai</option><option value="receivable">Sisa tagihan terbesar</option></select></label></div>
+        <section class="panel rr-project-period">
+          <form id="rrProjectPeriodForm" class="rr-project-period-form">
+            <label>Periode biaya<select class="input" id="rrProjectPeriodMode"><option value="all">Semua waktu</option><option value="current">Bulan ini</option><option value="month">Pilih bulan</option><option value="range">Rentang tanggal</option></select></label>
+            <label id="rrProjectMonthLabel" class="hidden">Bulan<input class="input" id="rrProjectMonth" type="month"></label>
+            <label id="rrProjectStartLabel" class="hidden">Dari tanggal<input class="input" id="rrProjectStart" type="date"></label>
+            <label id="rrProjectEndLabel" class="hidden">Sampai tanggal<input class="input" id="rrProjectEnd" type="date"></label>
+            <label id="rrProjectScopeLabel" class="hidden">Tampilkan proyek<select class="input" id="rrProjectScope"><option value="activity">Mulai / ada transaksi di periode</option><option value="all">Semua proyek</option></select></label>
+            <button class="btn primary" type="submit">Terapkan</button>
+          </form>
+          <p id="rrProjectPeriodInfo" class="muted"></p>
+          <div id="rrProjectPeriodSummary" class="rr-project-period-summary"></div>
+        </section>
+        <div id="projectsList" class="project-grid"></div>
       </section>
 
       <section id="financeView" class="view">
@@ -178,9 +191,10 @@
   <script src="rupiah.js?v=20261226-cost-planning"></script>
   <script src="features.js?v=20261226-cost-planning"></script>
   <script src="dashboard-analytics.js?v=20261226-cost-planning"></script>
-  <script src="operations.js?v=20261226-cost-planning"></script>
+  <script src="operations.js?v=20261226-project-card-period"></script>
   <script src="revision.js?v=20261226-cost-planning"></script>
-  <script src="app.js?v=20261226-cost-planning"></script>
+  <script src="app.js?v=20261226-project-card-period"></script>
 </body>
 </html>
+
 

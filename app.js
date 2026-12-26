@@ -268,12 +268,81 @@ $('#dashboardFilterForm').onsubmit=e=>{
 syncDashboardFilter();
 function metric(label,value,sub,style=""){return `<div class="metric-card ${style}"><span>${esc(label)}</span><strong>${value}</strong><small>${esc(sub)}</small></div>`}
 
+// Project cards: transaction date filters affect actual amounts, not contract/RAB.
+const RR_PROJECT_COST_CATS=['Bahan','Jasa','Design',RR_ASSET_CATEGORY,'Lainnya'];
+let rrProjectPeriod={mode:'all',start:null,end:null},rrProjectScope='activity';
+function rrProjectEmptyAmounts(){
+  return {income:0,expense:0,allIncome:0,txCount:0,byCat:Object.fromEntries(RR_PROJECT_COST_CATS.map(k=>[k,0]))};
+}
+function rrProjectPeriodFromSelection(mode,month,start,end,now=dashboardLocalDate()){
+  if(mode==='all')return {mode:'all',start:null,end:null};
+  if(mode==='current')return {...dashboardMonthBounds(now.slice(0,7)),mode:'current'};
+  if(mode==='month')return dashboardMonthBounds(month);
+  if(mode==='range'&&/^\d{4}-\d{2}-\d{2}$/.test(start||'')&&/^\d{4}-\d{2}-\d{2}$/.test(end||'')&&start<=end)return {mode:'range',start,end};
+  throw Error('Pilih tanggal mulai dan akhir yang valid; tanggal mulai tidak boleh lebih besar.');
+}
+function rrProjectPeriodData(projects,transactions,period,scope='activity'){
+  const perProject=new Map(projects.map(p=>[p.id,rrProjectEmptyAmounts()]));
+  for(const t of transactions){
+    const f=perProject.get(t.project_id);if(!f)continue;
+    const amount=Number(t.amount||0);if(!Number.isFinite(amount))continue;
+    if(t.type==='income')f.allIncome+=amount;
+    if(!dashboardInPeriod(t.tx_date,period)||!['income','expense'].includes(t.type))continue;
+    f.txCount++;
+    if(t.type==='income')f.income+=amount;
+    else{
+      f.expense+=amount;
+      const cat=rrExpenseCategory(t);f.byCat[RR_PROJECT_COST_CATS.includes(cat)?cat:'Lainnya']+=amount;
+    }
+  }
+  const list=projects.filter(p=>period.mode==='all'||scope==='all'||dashboardInPeriod(dashboardProjectDate(p),period)||perProject.get(p.id).txCount>0);
+  const total=rrProjectEmptyAmounts();
+  for(const p of list){
+    const f=perProject.get(p.id);f.receivable=Math.max(0,Number(p.project_value||0)-f.allIncome);
+    total.income+=f.income;total.expense+=f.expense;total.txCount+=f.txCount;
+    for(const k of RR_PROJECT_COST_CATS)total.byCat[k]+=f.byCat[k];
+  }
+  return {list,perProject,total};
+}
+function rrProjectCardCosts(p,f,{compact=false}={}){
+  const plan=compact?null:rrOpsPlan(p),showBudget=!!plan&&RR_PROJECT_COST_CATS.some(k=>plan.budget[k]!=null);
+  return '<span class="rr-card-costs '+(showBudget?'rr-card-costs-budget':'')+'"><span class="rr-card-cost-head"><span>Kategori</span><span>Realisasi '+(rrProjectPeriod.mode==='all'?'total':'periode')+'</span>'+(showBudget?'<span>RAB total</span>':'')+'</span>'+
+    RR_PROJECT_COST_CATS.map(k=>'<span class="rr-card-cost-row"><span>'+esc(compact&&k===RR_ASSET_CATEGORY?'Aset':k)+'</span><strong>'+money(f.byCat[k]||0)+'</strong>'+(showBudget?'<span class="rr-card-budget">'+(plan.budget[k]==null?'—':money(plan.budget[k]))+'</span>':'')+'</span>').join('')+'</span>';
+}
+function rrProjectRenderPeriodSummary(data){
+  const {list,total}=data,all=rrProjectPeriod.mode==='all';
+  const label=all?'Semua waktu':dateID(rrProjectPeriod.start)+' – '+dateID(rrProjectPeriod.end);
+  $('#rrProjectPeriodInfo').textContent=label+' • '+list.length+' proyek ditampilkan. Realisasi mengikuti tanggal transaksi. Nilai kontrak, RAB total, dan sisa tagihan kini tidak dibatasi periode.'+(!all&&rrProjectScope==='activity'?' Proyek mulai/dibuat atau memiliki transaksi pada periode ditampilkan.':'');
+  $('#rrProjectPeriodSummary').innerHTML=[['Pemasukan',total.income],['Total pengeluaran',total.expense],...RR_PROJECT_COST_CATS.map(k=>[k,total.byCat[k]])].map(([k,v],i)=>'<div class="rr-project-period-metric '+(i===1?'rr-project-period-expense':'')+'"><span>'+esc(k)+'</span><strong>'+money(v)+'</strong></div>').join('');
+}
+function rrProjectSyncPeriod(){
+  const mode=$('#rrProjectPeriodMode').value;
+  for(const [key,show] of [['Month',mode==='month'],['Start',mode==='range'],['End',mode==='range']]){
+    $('#rrProject'+key+'Label').classList.toggle('hidden',!show);$('#rrProject'+key).required=show;
+  }
+  $('#rrProjectScopeLabel').classList.toggle('hidden',mode==='all');
+}
+function rrProjectApplyPeriod(){
+  try{
+    rrProjectPeriod=rrProjectPeriodFromSelection($('#rrProjectPeriodMode').value,$('#rrProjectMonth').value,$('#rrProjectStart').value,$('#rrProjectEnd').value);
+    rrProjectScope=$('#rrProjectScope').value;
+    renderProjects();
+  }catch(e){alert(e.message)}
+}
+$('#rrProjectMonth').value=dashboardLocalDate().slice(0,7);
+$('#rrProjectStart').value=dashboardLocalDate().slice(0,7)+'-01';
+$('#rrProjectEnd').value=dashboardLocalDate();
+$('#rrProjectPeriodMode').onchange=()=>{rrProjectSyncPeriod();if(['all','current'].includes($('#rrProjectPeriodMode').value))rrProjectApplyPeriod()};
+$('#rrProjectPeriodForm').onsubmit=e=>{e.preventDefault();rrProjectApplyPeriod()};
+rrProjectSyncPeriod();
 function renderProjects(){
   const q=$('#projectSearch').value.trim().toLowerCase(),filter=$('#projectStatusFilter').value;
-  const list=state.projects.filter(p=>(!filter||p.status===filter)&&(!q||[p.name,p.client_name,p.project_code,p.location].join(' ').toLowerCase().includes(q)));
-  const sort=$('#rrProjectSort').value;if(sort==='deadline')list.sort((a,b)=>(rrOpsPlan(a).deadline||'9999-12-31').localeCompare(rrOpsPlan(b).deadline||'9999-12-31'));if(sort==='receivable')list.sort((a,b)=>financials(b.id).receivable-financials(a.id).receivable);
-  const kanban=$('#rrProjectLayout').value==='kanban';$('#projectsList').classList.toggle('ops-kanban-host',kanban);if(kanban){$('#projectsList').innerHTML=rrOpsRenderKanban(list);return}
-  $('#projectsList').innerHTML=list.length?list.map(p=>{const f=financials(p.id);return `<article class="project-card" data-action="open-project" data-id="${p.id}"><div style="display:flex;justify-content:space-between;gap:8px"><span class="project-code">${esc(p.project_code||'')} ${rrPrivacyPill(p)}</span>${statusPill(p.status)}</div><h3>${esc(p.name)}</h3><div class="client">${esc(p.client_name)}${p.location?' • '+esc(p.location):''}</div><div class="project-value">${money(p.project_value)}</div>${projectVolumePriceLabel(p)?`<div class="muted" style="font-weight:700;margin-bottom:6px">${esc(projectVolumePriceLabel(p))}</div>`:''}<div class="muted">Masuk ${money(f.income)} • Keluar ${money(f.expense)}</div><div class="progress"><i style="width:${stagePct(p.status)}%"></i></div><div class="project-foot"><span>${stagePct(p.status)}% alur</span><span>Sisa ${money(f.receivable)}</span></div></article>`}).join(''):empty('Proyek tidak ditemukan.');
+  const matching=state.projects.filter(p=>(!filter||p.status===filter)&&(!q||[p.name,p.client_name,p.project_code,p.location].join(' ').toLowerCase().includes(q)));
+  const data=rrProjectPeriodData(matching,state.transactions,rrProjectPeriod,rrProjectScope),{list,perProject}=data;
+  const sort=$('#rrProjectSort').value;if(sort==='deadline')list.sort((a,b)=>(rrOpsPlan(a).deadline||'9999-12-31').localeCompare(rrOpsPlan(b).deadline||'9999-12-31'));if(sort==='receivable')list.sort((a,b)=>perProject.get(b.id).receivable-perProject.get(a.id).receivable);
+  rrProjectRenderPeriodSummary(data);
+  const kanban=$('#rrProjectLayout').value==='kanban';$('#projectsList').classList.toggle('ops-kanban-host',kanban);if(kanban){$('#projectsList').innerHTML=list.length?rrOpsRenderKanban(list,perProject):empty('Tidak ada proyek pada filter ini.');return}
+  $('#projectsList').innerHTML=list.length?list.map(p=>{const f=perProject.get(p.id);return `<article class="project-card" data-action="open-project" data-id="${esc(p.id)}"><div style="display:flex;justify-content:space-between;gap:8px"><span class="project-code">${esc(p.project_code||'')} ${rrPrivacyPill(p)}</span>${statusPill(p.status)}</div><h3>${esc(p.name)}</h3><div class="client">${esc(p.client_name)}${p.location?' • '+esc(p.location):''}</div><div class="project-value">${money(p.project_value)}</div>${projectVolumePriceLabel(p)?`<div class="muted" style="font-weight:700;margin-bottom:6px">${esc(projectVolumePriceLabel(p))}</div>`:''}<div class="rr-project-card-cash"><span><small>Masuk${rrProjectPeriod.mode==='all'?'':' periode'}</small><strong>${money(f.income)}</strong></span><span><small>Keluar${rrProjectPeriod.mode==='all'?'':' periode'}</small><strong>${money(f.expense)}</strong></span></div>${rrProjectCardCosts(p,f)}<div class="progress"><i style="width:${stagePct(p.status)}%"></i></div><div class="project-foot"><span>${stagePct(p.status)}% alur</span><span>Sisa tagihan kini ${money(f.receivable)}</span></div></article>`}).join(''):empty('Tidak ada proyek pada filter ini.');
 }
 $('#projectSearch').oninput=renderProjects;$('#projectStatusFilter').onchange=renderProjects;$('#rrProjectLayout').onchange=renderProjects;$('#rrProjectSort').onchange=renderProjects;
 
@@ -735,4 +804,5 @@ $('#rrBackupExport').onclick=rrOpsExportBackup;
 rrRupiahInit();
 rrRevisionInit();
 init();
+
 

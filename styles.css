@@ -97,3 +97,38 @@
 .rr-attention summary strong{flex:1;font-size:13px}.rr-attention .activity-row{margin-top:10px}.rr-attention .link-btn{text-align:left}
 .ops-doc-warning{display:block;color:var(--danger);font-weight:700;font-size:11px;margin-top:5px}
 #rrPriceForm,#rrCalcForm{margin-bottom:15px}
+
+
+/* Project cards: period filters and per-category actual expenses. */
+.rr-project-period{margin-bottom:16px}
+.rr-project-period-form{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 12px}
+.rr-project-period-form label{display:grid;gap:5px;font-size:12px;color:var(--muted);min-width:0}
+.rr-project-period-form label.hidden{display:none}
+.rr-project-period-form label select,.rr-project-period-form label input{width:100%}
+.rr-project-period-form .btn{min-height:42px}
+.rr-project-period #rrProjectPeriodInfo{margin:12px 0;font-size:12px;line-height:1.5}
+.rr-project-period-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px}
+.rr-project-period-metric{display:grid;gap:4px;min-width:0;padding:10px;border:1px solid var(--line);border-radius:10px}
+.rr-project-period-metric span{color:var(--muted);font-size:11px;font-weight:700}
+.rr-project-period-metric strong{font-size:14px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.rr-project-period-expense{background:#eef3f0}
+.rr-project-card-cash{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}
+.rr-project-card-cash>span{display:grid;gap:2px;min-width:0}
+.rr-project-card-cash small{color:var(--muted);font-size:11px}
+.rr-project-card-cash strong{font-size:14px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.rr-card-costs{display:block;border-top:1px solid var(--line);margin:8px 0 12px}
+.rr-card-cost-head,.rr-card-cost-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:7px;align-items:baseline;padding:6px 0;border-bottom:1px solid var(--line);font-size:12px}
+.rr-card-costs-budget .rr-card-cost-head,.rr-card-costs-budget .rr-card-cost-row{grid-template-columns:minmax(0,0.85fr) repeat(2,minmax(0,1fr))}
+.rr-card-cost-head{color:var(--muted);font-size:10px;font-weight:700}
+.rr-card-cost-row>span:first-child{color:var(--muted)}
+.rr-card-cost-row>strong,.rr-card-cost-row>.rr-card-budget,.rr-card-cost-head>span:not(:first-child){text-align:right;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;min-width:0}
+.rr-card-budget{color:var(--muted);font-size:11px}
+.rr-kanban-cash{font-size:11px;color:var(--muted);overflow-wrap:anywhere}
+.ops-kanban-card .rr-card-costs{margin:3px 0}
+.ops-kanban-card .rr-card-cost-row{font-size:11px;padding:4px 0}
+@media(max-width:600px){
+  .rr-project-period-form{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  #rrProjectScopeLabel{grid-column:1/-1}
+  .rr-project-period-form .btn{align-self:end}
+  .rr-project-period-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
