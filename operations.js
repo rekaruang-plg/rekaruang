@@ -149,8 +149,8 @@ function rrOpsExportFinance(){
   const data=[['Tanggal','Proyek','Client','Jenis','Kategori','Keterangan','Pemasukan','Pengeluaran','Bagi Hasil','Saldo Akhir Hari (semua proyek)'],...rows.map(t=>[t.tx_date,projectById(t.project_id)?.name,projectById(t.project_id)?.client_name,t.type,rrOpsCategory(t),rrTransactionDescription(t),t.type==='income'?Number(t.amount):0,t.type==='expense'?Number(t.amount):0,t.type==='distribution'?Number(t.amount):0,balances.get(t.tx_date)??''])];
   rrOpsDownload('Reka-Ruang-Transaksi-'+dashboardLocalDate()+'.csv','\uFEFF'+data.map(r=>r.map(rrOpsCsvCell).join(';')).join('\r\n'),'text/csv;charset=utf-8');
 }
-function rrOpsRenderKanban(list){
-  return '<div class="ops-kanban">'+ALL_STATUSES.map(stage=>'<section class="ops-kanban-column"><h3>'+esc(stage)+' <span class="muted">('+list.filter(p=>p.status===stage).length+')</span></h3>'+list.filter(p=>p.status===stage).map(p=>'<button class="ops-kanban-card" data-action="open-project" data-id="'+esc(p.id)+'"><strong>'+esc(p.name)+rrPrivacyPill(p)+'</strong><small>'+esc(p.client_name||'')+'</small><b>'+money(p.project_value)+'</b><small>'+ (rrOpsPlan(p).deadline?'Target '+dateID(rrOpsPlan(p).deadline):'Target belum diisi')+'</small></button>').join('')+'</section>').join('')+'</div>';
+function rrOpsRenderKanban(list,perProject){
+  return '<div class="ops-kanban">'+ALL_STATUSES.map(stage=>'<section class="ops-kanban-column"><h3>'+esc(stage)+' <span class="muted">('+list.filter(p=>p.status===stage).length+')</span></h3>'+list.filter(p=>p.status===stage).map(p=>'<button class="ops-kanban-card" data-action="open-project" data-id="'+esc(p.id)+'"><strong>'+esc(p.name)+rrPrivacyPill(p)+'</strong><small>'+esc(p.client_name||'')+'</small><b>'+money(p.project_value)+'</b><small>'+ (rrOpsPlan(p).deadline?'Target '+dateID(rrOpsPlan(p).deadline):'Target belum diisi')+'</small>'+(perProject?.has(p.id)?'<span class="rr-kanban-cash">Masuk '+money(perProject.get(p.id).income)+' • Keluar '+money(perProject.get(p.id).expense)+'</span>'+rrProjectCardCosts(p,perProject.get(p.id),{compact:true}):'')+'</button>').join('')+'</section>').join('')+'</div>';
 }
 function rrOpsDocumentList(){
   const q=$('#rrDocSearch').value.trim().toLowerCase(),type=$('#rrDocType').value;
@@ -241,4 +241,5 @@ function rrOpsExportMonthly(){
   const data=[['Bulan','Pemasukan','Total Biaya Proyek (termasuk aset)','Aset Reka Ruang (bagian dari total biaya)','Selisih sebelum Bagi Hasil','Fransen','Malian','Penerima Lain','Total Bagi Hasil','Arus Kas Bersih'],...months.map(m=>[m.month,m.income,m.expense,m.assets,m.profit,m.Fransen,m.Malian,m.Lainnya,m.total,m.profit-m.total])];
   rrOpsDownload('Reka-Ruang-Rekap-Bulanan-'+dashboardLocalDate()+'.csv','\uFEFF'+data.map(r=>r.map(rrOpsCsvCell).join(';')).join('\r\n'),'text/csv;charset=utf-8');
 }
+
 
