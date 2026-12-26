@@ -18,10 +18,14 @@ function rrOpsPlan(p){
   const budget=Object.fromEntries(RR_BUDGET_CATS.map(k=>[k,manualBudget[k]??automatic.budget[k]]));
   return {budget,manualBudget,automatic,deadline:raw.deadline??'',warranty:raw.warranty??defaults.warranty,terms:raw.terms||null};
 }
+function rrOpsBudgetComplete(p,plan,actual){
+  const hasCostPlan=(p._rrMeta?.workItems||[]).some(item=>item.cost_plan);
+  return RR_BUDGET_CATS.every(k=>plan.budget[k]!=null||(!hasCostPlan&&k===RR_ASSET_CATEGORY&&!actual[k]));
+}
 function rrOpsCostOverview(p){
   const plan=rrOpsPlan(p),f=financials(p.id),actual={...f.byCat,Lainnya:f.expense-Number(f.byCat.Bahan||0)-Number(f.byCat.Jasa||0)-Number(f.byCat.Design||0)-Number(f.byCat[RR_ASSET_CATEGORY]||0)};
   const rows=RR_BUDGET_CATS.map(k=>'<tr><td>'+esc(k)+'</td><td>'+(plan.budget[k]==null?'—':money(plan.budget[k]))+'</td><td>'+money(actual[k]||0)+'</td></tr>').join('');
-  const complete=RR_BUDGET_CATS.every(k=>plan.budget[k]!=null),sum=RR_BUDGET_CATS.reduce((a,k)=>a+Number(plan.budget[k]||0),0);
+  const complete=rrOpsBudgetComplete(p,plan,actual),sum=RR_BUDGET_CATS.reduce((a,k)=>a+Number(plan.budget[k]||0),0);
   return '<h3>Estimasi Biaya Proyek</h3><div class="table-wrap"><table><thead><tr><th>Kategori</th><th>RAB</th><th>Realisasi</th></tr></thead><tbody>'+rows+'</tbody></table></div><div class="work-volume-summary">'+dashboardMetricBreakdown(complete?'Total estimasi modal':'Subtotal RAB diketahui',sum)+(complete?dashboardMetricBreakdown('Estimasi profit',Number(p.project_value)-sum):'')+'</div><p class="muted">'+(complete?'Estimasi menggunakan RAB; realisasi dari transaksi.':'Lengkapi tarif di Volume Pekerjaan atau anggaran manual di RAB & Termin untuk menghitung estimasi profit penuh.')+'</p>';
 }
 function rrOpsTermRows(value,terms,income){
@@ -75,7 +79,7 @@ async function rrOpsSaveAddendum(form){
 function rrOpsPlanPane(id){
   const p=projectById(id),plan=rrOpsPlan(p),f=financials(id),d=rrOpsDefaults(),terms=plan.terms||[{percent:d.dp,due:''},{percent:d.progress,due:''},{percent:d.final,due:''}];
   const actual={...f.byCat,Lainnya:f.expense-Number(f.byCat.Bahan||0)-Number(f.byCat.Jasa||0)-Number(f.byCat.Design||0)-Number(f.byCat[RR_ASSET_CATEGORY]||0)};
-  const hasBudget=RR_BUDGET_CATS.some(k=>plan.budget[k]!=null),completeBudget=RR_BUDGET_CATS.every(k=>plan.budget[k]!=null||(k===RR_ASSET_CATEGORY&&!actual[k]));
+  const hasBudget=RR_BUDGET_CATS.some(k=>plan.budget[k]!=null),completeBudget=rrOpsBudgetComplete(p,plan,actual);
   const budget=RR_BUDGET_CATS.reduce((sum,k)=>sum+Number(plan.budget[k]||0),0);
   const done=rrOpsCompletionDate(p),end=rrOpsWarrantyEnd(done,Number(plan.warranty)),todayWib=dashboardLocalDate();
   const locked=p._rrInvalid||p.finance_closed_at;
