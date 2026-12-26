@@ -84,6 +84,94 @@ function rrId(){return crypto.randomUUID?crypto.randomUUID():Date.now().toString
 
 // Reka Ruang - rincian volume pekerjaan dan bagi hasil setelah tutup keuangan.
 
+// Project cost estimates are snapshots on work items, not actual transactions.
+const RR_COST_FINISH_RATES=Object.freeze({standard:500000,edging:600000,hpl_both_edging:700000});
+const RR_COST_FIELDS=Object.freeze({bahan:'Bahan',design:'Design',aset:'Aset Reka Ruang',lainnya:'Lainnya'});
+const RR_COST_CATEGORIES=['Bahan','Jasa','Design','Aset Reka Ruang','Lainnya'];
+function rrCostRate(value){
+  if(value==null||value==='')return null;
+  const n=typeof value==='number'?value:Number(value);
+  if(!Number.isSafeInteger(n)||n<0)throw Error('Biaya per satuan harus rupiah bulat nonnegatif.');
+  return n;
+}
+function rrCostPlanFromFields(fd,finishKey='cost_finish'){
+  const finish=fd[finishKey];
+  if(finish==='legacy')return null;
+  if(!Object.hasOwn(RR_COST_FINISH_RATES,finish))throw Error('Pilihan finishing tidak valid.');
+  const override=rrCostRate(fd.cost_jasa_override);
+  const rates={Jasa:override??RR_COST_FINISH_RATES[finish]};
+  for(const [key,cat] of Object.entries(RR_COST_FIELDS))rates[cat]=rrCostRate(fd['cost_'+key]);
+  return {finish,jasaOverride:override,rates};
+}
+function rrCostItemTotals(item){
+  const v=calculatedVolume(item),plan=item.cost_plan;
+  const out={};let sum=0,complete=!!plan&&Number.isFinite(v)&&v>0;
+  for(const cat of RR_COST_CATEGORIES){
+    const rate=plan?.rates?.[cat];
+    const amount=Number.isSafeInteger(rate)&&rate>=0&&Number.isFinite(v)&&v>0?Math.round(rate*v):null;
+    out[cat]=Number.isSafeInteger(amount)&&amount>=0?amount:null;
+    if(out[cat]===null)complete=false;else sum+=out[cat];
+  }
+  return {amounts:out,sum,complete:complete&&Number.isSafeInteger(sum)};
+}
+function rrCostBudget(items){
+  const sums=Object.fromEntries(RR_COST_CATEGORIES.map(k=>[k,0])),missing={...sums};
+  for(const item of items||[]){
+    const {amounts}=rrCostItemTotals(item);
+    for(const k of RR_COST_CATEGORIES){if(amounts[k]===null)missing[k]++;else sums[k]+=amounts[k]}
+  }
+  const budget=Object.fromEntries(RR_COST_CATEGORIES.map(k=>[k,items?.length&&!missing[k]&&Number.isSafeInteger(sums[k])?sums[k]:null]));
+  return {budget,sums,missing,count:items?.length||0};
+}
+function rrCostDisplayedTotal(item){
+  const totals=rrCostItemTotals(item);
+  return totals.complete?totals.sum:item.estimated_cost;
+}
+function rrCostItemSummary(item){
+  if(!item.cost_plan)return '';
+  const t=rrCostItemTotals(item);
+  return '<div class="muted">'+RR_COST_CATEGORIES.map(k=>k+': '+(t.amounts[k]===null?'belum diisi':money(t.amounts[k]))).join(' • ')+(t.complete?'':' • Rincian belum lengkap')+'</div>';
+}
+function rrCostFormFields(form){
+  const fd={cost_finish:form.elements.cost_finish.value};
+  for(const key of ['cost_jasa_override',...Object.keys(RR_COST_FIELDS).map(k=>'cost_'+k)]){
+    const f=form.elements[key],raw=rrRupiahRawText(f.value);
+    if(rrRupiahError(f,raw))throw Error('Periksa nominal biaya.');
+    fd[key]=raw;
+  }
+  return fd;
+}
+function rrCostFillForm(form,plan){
+  form.elements.cost_finish.value=plan?.finish&&Object.hasOwn(RR_COST_FINISH_RATES,plan.finish)?plan.finish:'legacy';
+  rrRupiahSet(form.elements.cost_jasa_override,plan?.jasaOverride??'');
+  for(const [k,cat] of Object.entries(RR_COST_FIELDS))rrRupiahSet(form.elements['cost_'+k],plan?.rates?.[cat]??'');
+}
+function rrCostPreview(form,item){
+  const root=document.querySelector('#rrWorkCostPreview');
+  try{
+    const plan=rrCostPlanFromFields(rrCostFormFields(form));
+    if(!plan){root.textContent='Rincian biaya belum diaktifkan untuk item ini. Modal manual / lama tetap disimpan.';return}
+    const totals=rrCostItemTotals({...item,cost_plan:plan});
+    const unit=volumeUnit(item);
+    root.textContent='Tarif jasa '+money(plan.rates.Jasa)+' / '+unit+' • '+RR_COST_CATEGORIES.map(k=>k+' '+(totals.amounts[k]===null?'—':money(totals.amounts[k]))).join(' • ')+' • '+(totals.complete?'Total modal '+money(totals.sum):'Subtotal diketahui '+money(totals.sum)+' (belum lengkap)');
+  }catch{root.textContent='Periksa nominal biaya per satuan.'}
+}
+function rrCostMasterOptions(){
+  const select=document.querySelector('#rrWorkCostPreset');
+  select.innerHTML='<option value="">Pilih harga dan biaya master</option>'+rrPriceLoad().map((p,i)=>'<option value="'+i+'" '+(p.unit==='unit'||p.unit==='m lari'&&!isKitchenWork(p.name)?'disabled':'')+'>'+esc(p.name+' • '+p.unit)+'</option>').join('');
+}
+function rrCostApplyMaster(form,preset,{setPrice=true}={}){
+  if(!preset)return;
+  if(preset.unit==='unit'||(preset.unit==='m lari'&&!isKitchenWork(preset.name)))throw Error('Satuan master ini belum didukung di rincian volume.');
+  if([...form.elements.work_name.options].some(o=>o.value===preset.name))form.elements.work_name.value=preset.name;
+  else{form.elements.work_name.value='Pekerjaan Custom';form.elements.custom_work_name.value=preset.name}
+  form.elements.measurement_mode.value=preset.unit==='m lari'?'kitchen_standard':'area';
+  if(setPrice)rrRupiahSet(form.elements.unit_price,preset.rate);
+  const finish=preset.cost_plan?.finish||'standard';
+  rrCostFillForm(form,{finish,rates:preset.cost_plan?.rates||{}});
+  updateVolumePreview();
+}
+
 function isKitchenWork(name){return ['Kitchen Set Atas','Kitchen Set Bawah'].includes(name)}
 
 function volumeUnit(item){return item.measurement_mode==='kitchen_standard'?'m lari':'m²'}
@@ -131,7 +219,7 @@ function renderWorkItemsPane(id){
     ...(linear>0?[`<div><span>${pricing.mixed?'Rasio nilai kontrak / meter lari':'Harga rata-rata per meter lari'}</span><strong>${volumeRate(pricing.perLinear,'m lari')}</strong><small>${money(pricing.value)} ÷ ${volumeNumber(linear)} m lari</small></div>`]:[])
   ].join('');
   const pricingPanel=`<h3>Harga rata-rata proyek berdasarkan volume</h3><div class="work-volume-summary">${priceRows}</div>${pricing.mixed?'<div class="notice warning">Proyek memiliki volume m² dan meter lari. Rasio di atas memakai seluruh nilai kontrak sebagai pembilang; bukan harga satuan aktual tiap pekerjaan. Kedua satuan tidak dijumlahkan. Untuk tarif aktual diperlukan pembagian nilai kontrak berdasarkan kelompok pekerjaan.</div>':!area&&!linear?'<div class="notice">Tambahkan rincian pekerjaan terlebih dahulu untuk menghitung harga rata-rata proyek.</div>':'<div class="notice">Harga rata-rata dihitung dari nilai kontrak proyek dibagi total volume tercatat. Belum tentu sama dengan harga jual masing-masing item.</div>'}`;
-  const body=list.map(x=>`<tr><td><strong>${esc(x.work_name)}</strong>${x.notes?`<div class="muted">${esc(x.notes)}</div>`:''}</td><td>${Number(x.length_cm).toLocaleString('id-ID')} cm</td><td>${x.height_cm==null?'-':Number(x.height_cm).toLocaleString('id-ID')+' cm'}</td><td>${x.width_cm==null?'-':Number(x.width_cm).toLocaleString('id-ID')+' cm'}</td><td>${x.quantity}</td><td><strong>${formatVolume(x)}</strong></td><td>${x.unit_price==null?'—':money(x.unit_price)}</td><td>${x.unit_price==null?'—':money(Math.round(calculatedVolume(x)*Number(x.unit_price)))}</td><td>${x.estimated_cost==null?'—':money(x.estimated_cost)}</td><td>${x.unit_price==null||x.estimated_cost==null?'—':money(Math.round(calculatedVolume(x)*Number(x.unit_price))-Number(x.estimated_cost))}</td><td><button class="btn ghost small" data-action="edit-work-item" data-id="${id}" data-work-id="${x.id}">Edit</button> <button class="btn danger small" data-action="delete-work-item" data-work-id="${x.id}">Hapus</button></td></tr>`).join('');
+  const body=list.map(x=>`<tr><td><strong>${esc(x.work_name)}</strong>${x.notes?`<div class="muted">${esc(x.notes)}</div>`:''}${rrCostItemSummary(x)}</td><td>${Number(x.length_cm).toLocaleString('id-ID')} cm</td><td>${x.height_cm==null?'-':Number(x.height_cm).toLocaleString('id-ID')+' cm'}</td><td>${x.width_cm==null?'-':Number(x.width_cm).toLocaleString('id-ID')+' cm'}</td><td>${x.quantity}</td><td><strong>${formatVolume(x)}</strong></td><td>${x.unit_price==null?'—':money(x.unit_price)}</td><td>${x.unit_price==null?'—':money(Math.round(calculatedVolume(x)*Number(x.unit_price)))}</td><td>${rrCostDisplayedTotal(x)==null?'—':money(rrCostDisplayedTotal(x))}${rrCostDisplayedTotal(x)==null?'':rrCostItemTotals(x).complete?'<small class="muted"> • Otomatis</small>':'<small class="muted"> • Manual</small>'}</td><td>${x.unit_price==null||rrCostDisplayedTotal(x)==null?'—':money(Math.round(calculatedVolume(x)*Number(x.unit_price))-Number(rrCostDisplayedTotal(x)))}</td><td><button class="btn ghost small" data-action="edit-work-item" data-id="${id}" data-work-id="${x.id}">Edit</button> <button class="btn danger small" data-action="delete-work-item" data-work-id="${x.id}">Hapus</button></td></tr>`).join('');
   return `<section class="tab-pane" data-pane="volume"><div class="detail-actions"><button class="btn primary small" data-action="add-work-item" data-id="${id}">+ Rincian Pekerjaan</button></div><div class="notice">Untuk kitchen set standar, volume = panjang × jumlah dalam meter lari. Kitchen set nonstandar dan pekerjaan lain = panjang × tinggi × jumlah dalam m². Lebar/kedalaman hanya dicatat, tidak dihitung.</div>${sums}${pricingPanel}<div class="table-wrap"><table><thead><tr><th>Pekerjaan</th><th>Panjang</th><th>Tinggi</th><th>Lebar</th><th>Unit</th><th>Volume</th><th>Harga/satuan</th><th>Subtotal</th><th>Modal estimasi</th><th>Profit estimasi</th><th>Aksi</th></tr></thead><tbody>${body||'<tr><td colspan="11">Belum ada rincian pekerjaan.</td></tr>'}</tbody></table></div></section>`;
 }
 
@@ -148,7 +236,8 @@ function updateVolumePreview(){
   document.querySelector('#workItemHeightLabel').classList.toggle('hidden',standard);
   h.required=!standard;
   if(standard)h.value='';
-  const v=calculatedVolume({length_cm:f.elements.length_cm.value,height_cm:h.value,quantity:f.elements.quantity.value,measurement_mode:standard?'kitchen_standard':'area'});
+  const volumeItem={length_cm:f.elements.length_cm.value,height_cm:h.value,quantity:f.elements.quantity.value,measurement_mode:standard?'kitchen_standard':'area'};const v=calculatedVolume(volumeItem);
+  rrCostPreview(f,volumeItem);
   document.querySelector('#workVolumePreview').textContent=`Perhitungan volume: ${v.toLocaleString('id-ID',{maximumFractionDigits:3})} ${standard?'m lari':'m²'}${!standard?' (panjang × tinggi × jumlah)':' (panjang × jumlah)'}.`;
 }
 
@@ -162,7 +251,15 @@ function openWorkItemDialog(projectId,workId=null){
     }
   }
   if(!item){f.elements.work_name.value='Kitchen Set Atas';f.elements.measurement_mode.value='kitchen_standard';f.elements.quantity.value='1'}
-  rrRupiahRefreshStored(f);updateVolumePreview();document.querySelector('#workItemDialog').showModal();
+  rrRupiahRefreshStored(f);
+  rrCostMasterOptions();
+  if(item)rrCostFillForm(f,item.cost_plan);
+  else{
+    const presets=rrPriceLoad(),i=presets.findIndex(x=>x.name===f.elements.work_name.value&&x.unit==='m lari');
+    if(i>=0){document.querySelector('#rrWorkCostPreset').value=String(i);rrCostApplyMaster(f,presets[i])}
+    else rrCostFillForm(f,{finish:'standard',rates:{}});
+  }
+  updateVolumePreview();document.querySelector('#workItemDialog').showModal();
 }
 
 async function submitWorkItem(e){
@@ -175,6 +272,8 @@ async function submitWorkItem(e){
   fd.length_cm=Number(fd.length_cm);fd.quantity=Number(fd.quantity);fd.height_cm=fd.measurement_mode==='kitchen_standard'?null:Number(fd.height_cm);fd.width_cm=fd.width_cm===''?null:Number(fd.width_cm);
   fd.notes=fd.notes?.trim()||null;
   fd.material_spec=String(fd.material_spec||'').trim()||null;
+  try{fd.cost_plan=rrCostPlanFromFields(fd)}catch(err){return alert(err.message)}
+  for(const key of ['cost_finish','cost_jasa_override',...Object.keys(RR_COST_FIELDS).map(k=>'cost_'+k)])delete fd[key];
   for(const k of ['unit_price','estimated_cost']){fd[k]=fd[k]===''?null:Number(fd[k]);if(fd[k]!==null&&(!Number.isSafeInteger(fd[k])||fd[k]<0))return alert('Harga dan modal harus rupiah bulat nonnegatif.')}
   if(!Number.isFinite(fd.length_cm)||fd.length_cm<=0||!Number.isInteger(fd.quantity)||fd.quantity<=0||fd.measurement_mode==='area'&&(!Number.isFinite(fd.height_cm)||fd.height_cm<=0)){alert('Periksa panjang, tinggi, dan jumlah unit.');return}
   if(fd.width_cm!==null&&(!Number.isFinite(fd.width_cm)||fd.width_cm<0)){alert('Lebar/kedalaman tidak valid.');return}
@@ -361,10 +460,36 @@ async function submitProfitShare(e){
   finally{profitShareSaving=false;btn.disabled=false}
 }
 
-document.querySelector('#workItemType').addEventListener('change',updateVolumePreview);
-document.querySelector('#kitchenMode').addEventListener('change',updateVolumePreview);
+document.querySelector('#workItemType').addEventListener('change',()=>{
+  const f=document.querySelector('#workItemForm'),select=document.querySelector('#rrWorkCostPreset'),hadMaster=select.value!=='';
+  select.value='';
+  if(!f.elements.id.value){
+    const name=f.elements.work_name.value,unit=isKitchenWork(name)?(f.elements.measurement_mode.value==='kitchen_standard'?'m lari':'m²'):'m²';
+    const presets=rrPriceLoad(),index=presets.findIndex(x=>x.name===name&&x.unit===unit);
+    if(index>=0&&(hadMaster||!f.elements.unit_price.value)){
+      select.value=String(index);rrCostApplyMaster(f,presets[index]);return;
+    }
+    if(hadMaster){rrRupiahSet(f.elements.unit_price,'');rrCostFillForm(f,{finish:'standard',rates:{}})}
+  }
+  updateVolumePreview();
+});
+document.querySelector('#rrWorkCostPreset').addEventListener('change',e=>{
+  if(e.target.value==='')return;
+  try{rrCostApplyMaster(document.querySelector('#workItemForm'),rrPriceLoad()[Number(e.target.value)])}catch(err){e.target.value='';alert(err.message)}
+});
+document.querySelector('#workItemForm').elements.cost_finish.addEventListener('change',updateVolumePreview);
+document.querySelector('#kitchenMode').addEventListener('change',()=>{
+  const f=document.querySelector('#workItemForm'),select=document.querySelector('#rrWorkCostPreset');
+  if(select.value!==''&&!f.elements.id.value){
+    const unit=f.elements.measurement_mode.value==='kitchen_standard'?'m lari':'m²',presets=rrPriceLoad(),index=presets.findIndex(x=>x.name===f.elements.work_name.value&&x.unit===unit);
+    if(index>=0){select.value=String(index);rrCostApplyMaster(f,presets[index]);return}
+    select.value='';rrRupiahSet(f.elements.unit_price,'');rrCostFillForm(f,{finish:'standard',rates:{}});
+  }
+  updateVolumePreview();
+});
 document.querySelectorAll('#workItemForm input').forEach(el=>{
   if(el.id!=='customWorkName')el.addEventListener('input',updateVolumePreview);
 });
 document.querySelector('#workItemForm').addEventListener('submit',submitWorkItem);
 document.querySelector('#profitShareForm').addEventListener('submit',submitProfitShare);
+

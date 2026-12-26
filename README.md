@@ -175,3 +175,10 @@ Kolom nominal rupiah menampilkan pemisah ribuan Indonesia saat diketik (contoh 1
 
 Tes: `node --test tests/project-privacy.test.cjs tests/rupiah-input.test.cjs`.
 
+
+
+## Estimasi biaya otomatis dari Master Pricelist (26 Des 2026)
+
+- Master (browser lokal) menyimpan harga jual dan biaya bahan, design, aset, lainnya per satuan. Pilihan biaya jasa: standar Rp500.000, edging Rp600.000, HPL luar + dalam + edging Rp700.000 per satuan volume (m lari kitchen standar, m² lainnya). Master lama tetap berlaku tanpa mengarang biaya yang belum diisi.
+- Tambah rincian pekerjaan melalui tab Volume Pekerjaan, pilih master, sesuaikan finishing/tarif jasa dan biaya lain. Master disalin sebagai snapshot per item, sehingga perubahan master tidak mengubah proyek lama. Nilai 0 berarti tidak ada biaya; kosong berarti belum diketahui.
+- RAB & Termin memakai jumlah otomatis per kategori jika seluruh item sudah memiliki angka kategori. Isian RAB yang tersimpan merupakan override manual, termasuk nol; kosongkan untuk kembali otomatis. Subtotal kategori yang belum lengkap tidak dianggap anggaran penuh. Modal manual item lama tetap ada; modal otomatis lengkap digunakan di tabel volume. Tidak ada perubahan transaksi aktual atau bagi hasil, dan tidak ada migrasi basis data.
